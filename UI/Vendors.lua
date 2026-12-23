@@ -521,7 +521,7 @@ function VendorsView:ShowVendor(v)
     end)
     if to and to.spot then
         det.track:Show()
-        det.track:SetScript("OnClick", function() ns.Directions.Track(to.spot) end)
+        det.track:SetScript("OnClick", function() ns.Directions.Track(to.spot, to.name) end)
     else
         det.track:Hide()
     end

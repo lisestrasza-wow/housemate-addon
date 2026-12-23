@@ -169,6 +169,8 @@ Theme.KIND = { vendor = "Vendor", quest = "Quest", achievement = "Achievement", 
     gather = "Gather", building = "Building", creature = "Creature", job = "Job", event = "Event",
     shop = "Shop", promotion = "Promotion" }
 Theme.REQ = { reputation = "Faction", renown = "Renown", achievement = "Achievement", quest = "Required Quest", class = "Class", race = "Race", endeavor = "Endeavor", covenant = "Covenant" }
+-- A reputation each character earns separately, not reached by the one shown.
+Theme.CHECK_ALTS = "Character-Specific Rep — Check Alts"
 -- Decor a vendor sells only after you got it once: the short word, and the line.
 Theme.AFTER = { treasure = "Treasure", promotion = "Promotion", epic = "Epic Edition" }
 function Theme.AfterText(r)

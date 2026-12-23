@@ -30,6 +30,7 @@ function ItemPanel.Badge(res, kinds)
     if res.verdict == "short" and e then
         for _, r in ipairs(e.requirements) do
             if r.status == "short" then
+                if r.kind == "reputation" and r.charSpecific then return "warn", (r.standingText or "Reputation") .. " · " .. T.CHECK_ALTS end
                 if r.kind == "reputation" then return "restrict", r.standingText or "Reputation" end
                 if r.kind == "renown" or r.kind == "covenant" then return "restrict", r.standingText or "Renown" end
                 if r.kind == "after" then return "restrict", T.AFTER[r.after] end
@@ -62,6 +63,8 @@ local function longShort(res)
     end
     for _, r in ipairs(e.requirements) do
         if r.status == "short" then
+            -- the faction and standing are in the line below; an alt may have it
+            if r.kind == "reputation" and r.charSpecific then return "warn", T.ICON.warn .. " " .. T.CHECK_ALTS, true end
             if r.kind == "reputation" then return "restrict", "Needs " .. (r.text or "") .. ": " .. (r.standingText or "") end
             if r.kind == "race" then return "restrict", "Sold to " .. (r.text or "") .. " characters only" end
             if r.onlyFor then return "restrict", r.onlyFor .. " quest: " .. (r.text or "") end
@@ -320,6 +323,16 @@ local function offerGroups(res, anyOwn)
     return groups
 end
 
+-- The other characters whose saved standing is enough for requirement r.
+function ItemPanel.AltsWith(warband, sx, r)
+    local out = {}
+    for _, x in ipairs(warband or {}) do
+        local st = x ~= sx and r.factionID and x.char.snap and x.char.snap.reaction and x.char.snap.reaction(r.factionID)
+        if st and r.level and st >= r.level then out[#out + 1] = charName(x) end
+    end
+    return out
+end
+
 -- A vendor that sells it to another race only.
 local function raceBlocked(e)
     for _, r in ipairs(e.requirements) do if r.kind == "race" and r.status == "short" then return true end end
@@ -328,7 +341,7 @@ end
 
 -- how to get it: the offers this character can use, then one line for the other faction.
 -- first = the quest shown above as step 1. Returns the way to the closest vendor.
-local function howToGet(self, res, isOwned, first)
+local function howToGet(self, res, isOwned, first, who)
     local me = UnitFactionGroup("player")
     local others = {}
     local nearest
@@ -390,7 +403,15 @@ local function howToGet(self, res, isOwned, first)
             if r.kind == "race" then t = "Sold to " .. t .. " characters only" end
             if r.kind == "after" then t = T.AfterText(r) end
             if (r.kind == "reputation" or r.kind == "renown" or r.kind == "covenant") and r.standingText then t = t .. " · " .. r.standingText end
-            text(self, mark .. t, "HousemateBody", 0, r.status == "short" and "restrict" or nil)
+            local alts = r.charSpecific and not isOwned
+            if alts then mark = T.ICON.warn .. " " end
+            text(self, mark .. t, "HousemateBody", 0, alts and "warn" or (r.status == "short" and "restrict" or nil))
+            if alts then
+                -- said here when the chip at the top says something else
+                if not (who and who.chipSays) then text(self, T.CHECK_ALTS, "HousemateSmall", 0, "warn") end
+                local names = ItemPanel.AltsWith(who and who.warband, who and who.sx, r)
+                if #names > 0 then text(self, icon(T.ATLAS.owned) .. table.concat(names, ", ") .. (#names > 1 and " have it" or " has it"), "HousemateSmall", 0, "good") end
+            end
           end
         end
         local zones = table.concat(o.zones or {}, ", ")
@@ -529,26 +550,92 @@ function ItemPanel:AchievementStart(res, sx)
     end
 end
 
--- materials for a crafted item (Housing Decor Guide recipe data; counts from the game)
-local function materials(self, entry)
-    local rec = ns.Recipes and entry.info.itemID and ns.Recipes[entry.info.itemID]
-    if not rec then return nil end
+-- Where a recipe vendor stands: every place Housemate knows, by name (built once).
+local vendorPlaces
+local function placesOf(name)
+    if not vendorPlaces then
+        vendorPlaces = {}
+        for key, v in pairs(ns.Vendors or {}) do
+            local n, zone = key:match("^(.-)|(.*)$")
+            if n then vendorPlaces[n] = vendorPlaces[n] or {}; table.insert(vendorPlaces[n], { zone = zone, loc = v }) end
+        end
+        for _, list in pairs(vendorPlaces) do table.sort(list, function(a, b) return a.zone < b.zone end) end
+    end
+    return vendorPlaces[name] or {}
+end
+
+local LEARN = { drop = "a drop", fishing = "fishing", treasure = "a treasure", quest = "a quest", discovery = "a discovery while crafting", auction = "the Auction House" }
+-- The data file's "learn" text as lines a player can read, plus the place of a
+-- recipe vendor. Vendors only the other faction can use come last, labeled.
+function ItemPanel.LearnFrom(learn, prof)
+    local lines, ways, own, other, spot = {}, {}, {}, {}, nil
+    local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
+    for part in ((learn or "") .. ";"):gmatch("%s*(.-)%s*;") do
+        local trainer = part:match("^Trainer %((.+)%)$")
+        local vendor = part:match("^Recipe Vendor: (.-)%s*%(NPC:%d+%)$")
+        if trainer then lines[#lines + 1] = "Learn it from " .. ((prof or ""):find("^[AEIOU]") and "an " or "a ") .. (prof or "profession") .. " trainer (" .. trainer:gsub("^The ", "") .. ")"
+        elseif vendor then
+            local places = placesOf(vendor)
+            if #places == 0 then own[#own + 1] = vendor end
+            for _, p in ipairs(places) do
+                local f = p.loc.f
+                local t = vendor .. (p.zone ~= "" and (", " .. p.zone) or "")
+                if (f == "A" or f == "H") and f ~= mine then other[#other + 1] = t
+                else
+                    own[#own + 1] = t
+                    if not spot and p.loc.map and p.loc.x then spot = { loc = p.loc, name = vendor } end
+                end
+            end
+        elseif LEARN[part] then ways[#ways + 1] = LEARN[part] end
+    end
+    if #ways > 0 then lines[#lines + 1] = "The recipe comes from " .. table.concat(ways, " or ") end
+    if #own > 0 then lines[#lines + 1] = "Recipe sold by " .. table.concat(own, " · ") end
+    if #other > 0 then lines[#lines + 1] = (mine == "H" and "Alliance" or "Horde") .. " characters can buy the recipe from " .. table.concat(other, " · ") end
+    return lines, spot
+end
+
+-- How a crafted item is made: profession and skill, where the recipe comes
+-- from, and the materials (counts from the game). From the data file, else
+-- from Housing Decor Guide's recipe list, which has the materials only.
+local function crafting(self, entry)
+    local rec = ns.Database and ns.Database.Get(entry.recordID)
+    rec = rec and rec.recipe
+    local mats = {}
+    for _, m in ipairs(rec and rec.reagents or {}) do mats[#mats + 1] = { m.id, m.qty, m.name } end
+    if #mats == 0 then
+        local old = ns.Recipes and entry.info.itemID and ns.Recipes[entry.info.itemID]
+        for _, m in ipairs(old and old.r or {}) do mats[#mats + 1] = { m[1], m[2], ns.RecipeMaterialNames and ns.RecipeMaterialNames[m[1]] } end
+    end
+    if rec and rec.prof and rec.prof ~= "" then
+        rule(self)
+        label(self, "Recipe")
+        -- profession and skill, unless Blizzard's own line above already says them
+        local said = false
+        for _, o in ipairs(entry.fixed and entry.fixed.offers or {}) do if o.kind == "profession" then said = true end end
+        if not said then
+            local tier = rec.tier and rec.tier ~= "" and rec.tier:gsub("%s*/%s*", " or ") or rec.prof
+            local skill = tonumber(rec.skill)
+            text(self, tier .. (skill and skill > 0 and (" (" .. skill .. ")") or ""), "HousemateBody")
+        end
+        local lines, spot = ItemPanel.LearnFrom(rec.learn, rec.prof)
+        for _, l in ipairs(lines) do text(self, l, "HousemateSmall", 0, T.muted) end
+        -- nowhere else to go: the pin button leads to the recipe vendor
+        if spot and not self.pinLoc and owned(entry.info) == 0 then self.pinLoc, self.pinLabel, self.pinName = spot.loc, "Pin recipe", spot.name end
+    end
+    if #mats == 0 then return end
     rule(self)
     label(self, "Materials")
-    local missing = 0
-    for _, m in ipairs(rec.r) do
-        local id, qty = m[1], m[2]
+    for _, m in ipairs(mats) do
+        local id, qty = m[1], m[2] or 1
         local have = 0
         local ok, n = pcall(C_Item.GetItemCount, id, true, false, true, true)
         if ok and n then have = n end
-        local name = T.ItemName(id) or (ns.RecipeMaterialNames and ns.RecipeMaterialNames[id]) or "..."
+        local name = T.ItemName(id) or m[3] or "..."
         local ic = C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)
         local mark = have >= qty and icon(T.ATLAS.owned) or icon(T.ATLAS.lock)
-        if have < qty then missing = missing + 1 end
         text(self, (ic and ("|T" .. ic .. ":16|t ") or "") .. name, "HousemateBody", 0, nil, T.Number(have) .. " / " .. qty .. " " .. mark)
     end
     text(self, "Counts your bags, bank and Warband Bank", "HousemateSmall", 0, T.muted)
-    return missing, rec
 end
 
 ---------------------------------------------------------------------------
@@ -575,7 +662,7 @@ function ItemPanel:Render()
     end
     ns.App.RefreshInfo(entry) -- counts as they are now
     local info = entry.info
-    self.vendorLoc, self.pinLoc = nil, nil
+    self.vendorLoc, self.pinLoc, self.pinName = nil, nil, nil
     local sx, w = subjectOf(entry)
     local res = sx and sx.res
     local isOwned = owned(info) > 0
@@ -616,6 +703,7 @@ function ItemPanel:Render()
     -- the answer, in 1 or 2 chips
     local list, extra = {}, nil
     local altCan = {}
+    local chipSays = false -- the chip already says "Check Alts"
     for _, x in ipairs(w) do
         if x ~= sx and x.res.verdict == "canGet" then altCan[#altCan + 1] = x end
     end
@@ -638,8 +726,9 @@ function ItemPanel:Render()
             if covered and #res.best.costs > 0 then list[#list + 1] = { "good", "Price covered" } end
             extra = "event"
         elseif v == "short" then
-            local k, t = longShort(res)
-            list[#list + 1] = { k, t, nil, k == "warn" and "close" or "cantYet" }
+            local k, t, alts = longShort(res)
+            chipSays = alts == true
+            list[#list + 1] = { k, t, nil, not alts and (k == "warn" and "close" or "cantYet") or nil }
             if #altCan > 0 then list[#list + 1] = { "good", "Can get now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best"
             else extra = "closest" end
         elseif v == "shop" then
@@ -703,7 +792,7 @@ function ItemPanel:Render()
             text(self, mark .. (T.REQ[r.kind] or r.kind) .. ": " .. (r.text or ""), "HousemateBody", 0, r.status == "short" and "restrict" or nil)
           end
         end
-        nearest = howToGet(self, res, isOwned, first)
+        nearest = howToGet(self, res, isOwned, first, { sx = sx, warband = w, chipSays = chipSays })
     end
 
     -- directions to the best source with a place: yours first, else the other
@@ -736,6 +825,7 @@ function ItemPanel:Render()
             for _, e in ipairs(to and res.offers or {}) do if raceBlocked(e) then forRace = ns.RaceNames(e.offer.races); break end end
         end
         if to then
+            self.pinName = to.name
             self.pinLoc, self.pinLabel = to.spot, to.name and "Pin vendor" or "Pin entrance"
             if not to.faction then self.vendorLoc = to.spot end
             rule(self)
@@ -761,10 +851,12 @@ function ItemPanel:Render()
                 text(self, icon(T.ATLAS.owned) .. charName(x), "HousemateBody", 0, nil, amountText(keyCost(x.res)))
             end
         elseif shortReq and shortReq.kind == "reputation" and shortReq.factionID then
-            rule(self); label(self, "Reputation by character")
-            for _, x in ipairs(w) do
+            local shared = ns.Live.api.isAccountWideRep(shortReq.factionID) == true
+            rule(self); label(self, shared and "Reputation" or "Reputation by character")
+            for i, x in ipairs(w) do
+                if shared and i > 1 then break end
                 local st = x.char.snap and x.char.snap.reaction and x.char.snap.reaction(shortReq.factionID)
-                if st then text(self, charName(x), "HousemateBody", 0, nil, ns.StandingName(shortReq.factionID, st)) end
+                if st then text(self, shared and "Warband" or charName(x), "HousemateBody", 0, nil, ns.StandingName(shortReq.factionID, st)) end
             end
         elseif questReq then
             -- who finished the quest: the decor is unlocked for them
@@ -811,8 +903,8 @@ function ItemPanel:Render()
         end
     end
 
-    -- materials for crafted decor
-    materials(self, entry)
+    -- crafted decor: the recipe and its materials
+    crafting(self, entry)
 
     -- actions
     gap(self, 10)
@@ -839,7 +931,7 @@ function ItemPanel:Actions(entry)
     local CT = C_ContentTracking
     if CT and Enum.ContentTrackingType and CT.IsTrackable(Enum.ContentTrackingType.Decor, id) then
         local tracking = CT.IsTracking(Enum.ContentTrackingType.Decor, id)
-        local loc = self.vendorLoc
+        local loc, name = self.vendorLoc, self.pinName
         add("track", tracking and "Untrack" or "Track", false, 84, function()
             local starting = not CT.IsTracking(Enum.ContentTrackingType.Decor, id)
             -- the same call Blizzard's catalog makes
@@ -852,13 +944,13 @@ function ItemPanel:Actions(entry)
             end
             -- Blizzard picks which vendor to point at, sometimes the other
             -- faction's. Point the arrow at your own faction's vendor instead.
-            if starting and loc then C_Timer.After(0.1, function() ns.Directions.Track(loc) end) end
+            if starting and loc then C_Timer.After(0.1, function() ns.Directions.Track(loc, name) end) end
             C_Timer.After(0.2, function() self:Render() end)
         end)
     end
     if self.pinLoc then
-        local loc = self.pinLoc
-        add("pin", self.pinLabel, false, 104, function() ns.Directions.Track(loc) end)
+        local loc, name = self.pinLoc, self.pinName
+        add("pin", self.pinLabel, false, 104, function() ns.Directions.Track(loc, name) end)
     end
     self.cursor = self.cursor + 30
     -- something looks wrong? one click gives a report to paste on GitHub

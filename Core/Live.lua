@@ -62,6 +62,7 @@ Live.g = {
         return f and f.reaction
     end,
     isAccountWideRep = function(id) return safe(C_Reputation.IsAccountWideReputation, id) end,
+    isMajorFaction = function(id) return safe(C_Reputation.IsMajorFaction, id) end,
     renown = function(id) return safe(C_MajorFactions.GetCurrentRenownLevel, id) end,
     -- bags + bank + warband bank (C_Item.GetItemCount's documented options)
     itemCount = function(id) return safe(C_Item.GetItemCount, id, true, false, true, true) end,
@@ -82,6 +83,8 @@ local lists = { factions = nil, majors = nil, currencies = nil }
 Live.api = {
     currency = Live.g.currency,
     itemCount = Live.g.itemCount,
+    isAccountWideRep = Live.g.isAccountWideRep,
+    isMajorFaction = Live.g.isMajorFaction,
     allFactions = function() return lists.factions end,
     majorFactions = function() return lists.majors end,
     allCurrencies = function() return lists.currencies end,

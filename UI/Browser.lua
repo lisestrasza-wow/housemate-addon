@@ -138,6 +138,12 @@ local function facts(entry)
                 else fac = of end
             end
         end
+        -- Blizzard's catalog text leaves out the other faction's sellers, so add the
+        -- stored ones: the answer is the same whichever character is reading it.
+        local stored = ns.FactionLabels and ns.FactionLabels.offerFaction
+        for _, of in pairs(stored and stored[entry.recordID] or {}) do
+            if fac and fac ~= of then anyNeutral = true else fac = of end
+        end
         f.factionOnly = (not anyNeutral) and fac or nil
         f.side = f.factionOnly or "both"
         entry.facts = f

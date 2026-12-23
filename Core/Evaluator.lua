@@ -65,6 +65,15 @@ local function costPart(part, lookups, snap)
     return r
 end
 
+-- Is this reputation earned by each character separately? Blizzard says so per
+-- faction. Only a clear "not Warband-wide" counts; no answer is never a yes.
+-- Major factions (Renown) are never flagged.
+function Evaluator.CharacterSpecific(api, factionID)
+    if not (api and factionID and api.isAccountWideRep) then return false end
+    if api.isAccountWideRep(factionID) ~= false then return false end
+    return not (api.isMajorFaction and api.isMajorFaction(factionID))
+end
+
 local function requirement(kind, text, lookups, snap, extra, knownIDs)
     local r = { kind = kind, text = text }
     if kind == "reputation" then
@@ -96,6 +105,8 @@ local function requirement(kind, text, lookups, snap, extra, knownIDs)
                     if r.status == "met" and text and text:find("(Paragon)", 1, true) then r.status = nil end
                 end
             end
+            -- not reached here, but another character may have it
+            if r.factionID and r.status ~= "met" and Evaluator.CharacterSpecific(lookups.api, r.factionID) then r.charSpecific = true end
         end
     elseif kind == "achievement" or kind == "quest" then
         -- extra = the decor recordID. Met if ANY confirmed ID is done (faction

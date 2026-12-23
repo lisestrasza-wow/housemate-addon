@@ -161,16 +161,32 @@ function Directions.For(loc, zone, faction)
     return steps
 end
 
--- Blizzard's own map pin on the vendor, super-tracked (the same as placing a pin on the map).
-function Directions.Track(loc)
+-- The same spot in TomTom, when the player has it: their arrow, next to
+-- Blizzard's pin. Only Housemate's own last waypoint is replaced.
+local tomtomPoint
+local function tomtom(loc, name)
+    local TT = _G.TomTom
+    if not (type(TT) == "table" and TT.AddWaypoint) then return false end
+    if tomtomPoint and TT.RemoveWaypoint then pcall(TT.RemoveWaypoint, TT, tomtomPoint) end
+    tomtomPoint = nil
+    local ok, point = pcall(TT.AddWaypoint, TT, loc.map, loc.x / 100, loc.y / 100,
+        { title = name or loc.pin or "Housemate", from = "Housemate", persistent = false })
+    tomtomPoint = ok and point or nil
+    return tomtomPoint ~= nil
+end
+
+-- Blizzard's own map pin on the vendor, super-tracked (the same as placing a pin
+-- on the map), and TomTom's when it's installed. name = the waypoint's title there.
+function Directions.Track(loc, name)
     if not (loc and loc.map and loc.x) then return false end
+    local too = tomtom(loc, name)
     local ok, done = pcall(function()
         if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(loc.map) then return false end
         local point = UiMapPoint and UiMapPoint.CreateFromCoordinates(loc.map, loc.x / 100, loc.y / 100)
         if point and C_Map.SetUserWaypoint(point) ~= false and C_SuperTrack then C_SuperTrack.SetSuperTrackedUserWaypoint(true) end
         return point ~= nil
     end)
-    return ok and done
+    return (ok and done) or too
 end
 
 local function sameName(a, b)

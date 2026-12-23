@@ -98,6 +98,7 @@ local function build()
         end
         local okW, wide = pcall(function() return fid and C_Reputation.IsAccountWideReputation(fid) end)
         g.warband = okW and wide == true
+        g.charSpecific = not g.renown and ns.Evaluator.CharacterSpecific(ns.Live.api, fid)
     end
 end
 
@@ -562,6 +563,16 @@ function RepView:ShowFaction(g)
         end
     end
     if not any then text(noStanding(g), "HousemateSmall", T.muted) end
+    -- decor is still locked for the character you're playing: another one may have the standing
+    if g.charSpecific then
+        local mine
+        for _, c in ipairs(ns.App.Characters()) do if c.isMe then mine = standingFor(g, c) end end
+        for _, it in ipairs(g.items) do
+            if ns.Browser.Owned(it.entry.info) == 0 and it.level > (mine or 0) then
+                text(T.ICON.warn .. " " .. T.CHECK_ALTS, "HousemateSmall", "warn"); break
+            end
+        end
+    end
     rule()
     -- 3D preview of the picked decor
     local inList = false
@@ -662,7 +673,7 @@ function RepView:ShowFaction(g)
         det.vendor:SetScript("OnClick", function() ns.VendorsView.SelectByKey(vkey) end)
     else det.vendor:Hide() end
     det.pin:SetShown(to ~= nil and to.spot ~= nil)
-    det.pin:SetScript("OnClick", function() if to and to.spot then ns.Directions.Track(to.spot) end end)
+    det.pin:SetScript("OnClick", function() if to and to.spot then ns.Directions.Track(to.spot, to.name) end end)
 end
 
 ---------------------------------------------------------------------------
