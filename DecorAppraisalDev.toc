@@ -1,12 +1,13 @@
 ## Interface: 120107
 ## Title: Housemate (dev)
 ## Notes: Test build. /housemate or /hmate opens the window; /dadev the plain test window.
-## Version: 0.14.5-dev
+## Version: 0.15.0-dev
 ## Author: Miriam
 ## IconTexture: Interface\AddOns\DecorAppraisalDev\Media\housemate_64
 ## AddonCompartmentFunc: Housemate_OnAddonCompartmentClick
 ## SavedVariables: DecorAppraisalDB
 
+Housemate_Data.lua
 Data\Corrections.lua
 Data\FactionLabels.lua
 Data\VendorFaction.lua
@@ -22,6 +23,7 @@ Data\RequirementsMap.lua
 Data\QuestStarts.lua
 Data\PurchaseLimits.lua
 Data\VendorFixes.lua
+Core\Database.lua
 Core\SourceReader.lua
 Core\Lookups.lua
 Core\Fixes.lua

@@ -31,6 +31,28 @@ local function professionOf(o)
     return (n:gsub("%s*%(%d+%)%s*$", ""))
 end
 
+-- One way to buy it that needs gold and nothing else: no event, rank, quest,
+-- achievement, class, race or first copy.
+local function plainGold(o)
+    if o.kind ~= "vendor" or not (o.cost and #o.cost > 0) then return false end
+    for _, p in ipairs(o.cost) do if p.type ~= "money" then return false end end
+    if o.availability and ns.Events.Requirement(o.availability) then return false end
+    return not (o.reputation or o.renown or o.requiredQuest or o.requiredAchievement or o.class or o.races
+        or o.covenant or o.after or o.endeavor or o.noteReq or #(o.learnedText or {}) > 0)
+end
+-- The data file marks it Gold Only and nothing the addon knows says otherwise.
+local function goldOnly(entry)
+    if not ns.Database.GoldOnly(entry.recordID) then return false end
+    local plain = false
+    for _, o in ipairs(entry.fixed.offers or {}) do
+        if o.kind == "note" then
+            if o.requiredQuest or o.requiredAchievement or o.reputation then return false end
+        elseif (o.kind == "quest" or o.kind == "achievement") and o.name and not o.weekly then return false -- its vendor sells it only after that
+        elseif plainGold(o) then plain = true end
+    end
+    return plain
+end
+
 local function facts(entry)
     local f = entry.facts
     if not f then
@@ -50,7 +72,27 @@ local function facts(entry)
         end
         local rec = ns.Recipes and entry.info.itemID and ns.Recipes[entry.info.itemID]
         if f.kinds.profession and not next(f.profs) and rec then f.profs[rec.p] = true end
-        for id in pairs(entry.info.dataTagsByID or {}) do f.tags[tonumber(id) or id] = true end
+        -- the data file adds the ways to get it that Blizzard's catalog text leaves out
+        local more = ns.Database.Kinds(entry.recordID)
+        for k, s in pairs(more) do
+            if f.kinds[k] or (k == "promotion" and f.kinds.shop) then more[k] = nil
+            else
+                f.kinds[k] = true
+                if s.name and s.name ~= "" then f.sources[#f.sources + 1] = s.name:lower() end
+            end
+        end
+        local prof = ns.Database.Profession(entry.recordID)
+        if prof and f.kinds.profession and not next(f.profs) then f.profs[prof] = true end
+        f.gold = goldOnly(entry)
+        local hasExp = false
+        for id in pairs(entry.info.dataTagsByID or {}) do
+            id = tonumber(id) or id
+            f.tags[id] = true
+            hasExp = hasExp or ns.Database.IsExpansionTag(id)
+        end
+        -- Blizzard's own expansion tag first, the data file when there is none
+        local exp = not hasExp and ns.Database.ExpansionTag(entry.recordID)
+        if exp then f.tags[exp] = true end
         local list = {}
         for k in pairs(f.kinds) do list[#list + 1] = T.KIND[k] or k end
         table.sort(list)
@@ -69,6 +111,11 @@ local function facts(entry)
             if f.kinds[k] then f.order[#f.order + 1] = k end
         end
         for k, name in pairs(f.needs) do f.tipFor[k] = (T.KIND[k] or k) .. ": " .. name; f.sources[#f.sources + 1] = name:lower() end
+        for k, s in pairs(more) do
+            if not f.tipFor[k] then
+                f.tipFor[k] = (T.KIND[k] or k) .. ((s.name or "") ~= "" and (": " .. s.name) or "") .. ((s.zone or "") ~= "" and (", " .. s.zone) or "")
+            end
+        end
         local fac, anyNeutral = nil, false
         for _, o in ipairs(entry.fixed.offers or {}) do
             if o.kind ~= "note" then
@@ -92,6 +139,7 @@ local function facts(entry)
             end
         end
         f.factionOnly = (not anyNeutral) and fac or nil
+        f.side = f.factionOnly or "both"
         entry.facts = f
     end
     return f
@@ -123,17 +171,19 @@ local function activeTagGroups()
     for _, g in ipairs(tagGroups) do
         if groupActive(g.groupName) then list[#list + 1] = Browser.filters[g.groupName] end
     end
-    return list, groupActive("source"), groupActive("prof"), groupActive("size")
+    return list, groupActive("source"), groupActive("prof"), groupActive("size"), groupActive("side"), groupActive("gold")
 end
 
 -- Returns true when the entry passes everything but Source, and true when it passes Source too.
-local function passesFilters(entry, groups, bySource, byProf, bySize)
+local function passesFilters(entry, groups, bySource, byProf, bySize, bySide, byGold)
     local f = facts(entry)
     if query ~= "" then
         local hit = f.name:find(query, 1, true)
         if not hit then for _, s in ipairs(f.sources) do if s:find(query, 1, true) then hit = true; break end end end
         if not hit then return false end
     end
+    if byGold and not f.gold then return false end
+    if bySide and not Browser.filters.side[f.side] then return false end
     if bySize and not Browser.filters.size[entry.info.size] then return false end
     for _, picked in ipairs(groups) do
         local any = false
@@ -196,10 +246,10 @@ end
 -- Source counts use the Status pick, so every number matches what you'd see.
 local function results()
     local counts = { collected = 0, canNow = 0, close = 0, cantYet = 0, others = 0, all = 0, source = {}, prof = {} }
-    local groups, bySource, byProf, bySize = activeTagGroups()
+    local groups, bySource, byProf, bySize, bySide, byGold = activeTagGroups()
     local ranks, byRank = {}, {}
     for _, entry in ipairs(nameOrder()) do
-        local pass, passSource = passesFilters(entry, groups, bySource, byProf, bySize)
+        local pass, passSource = passesFilters(entry, groups, bySource, byProf, bySize, bySide, byGold)
         if pass then
             local b = bucket(entry)
             local wanted = not status or status == b
@@ -419,6 +469,9 @@ local SOURCES = {
     { "vendor", "Vendor" }, { "quest", "Quest" }, { "achievement", "Achievement" }, { "profession", "Profession" },
     { "drop", "Drop" }, { "treasure", "Treasure" }, { "promotion", "Promotion" }, { "shop", "Shop" }, { "event", "Event" },
 }
+-- Which side can get it. An Alliance and a Horde seller together make "Both".
+local SIDES = { { "Alliance", "Alliance only" }, { "Horde", "Horde only" }, { "both", "Both factions" } }
+local GOLD = "Gold Only"
 local STATUS = {}
 for _, k in ipairs(T.STATUS_ORDER) do STATUS[#STATUS + 1] = { k, T.STATUS[k].label, T.STATUS[k].color } end
 
@@ -527,7 +580,7 @@ end
 local staticCounts
 function Browser.ResetCounts() staticCounts = nil end
 local function computeStatic()
-    staticCounts = { source = {}, prof = {}, size = {}, tags = {}, ownedSize = {}, ownedTags = {} }
+    staticCounts = { gold = 0, side = {}, source = {}, prof = {}, size = {}, tags = {}, ownedSize = {}, ownedTags = {} }
     for _, entry in pairs(ns.Catalog.entries) do
         local f = facts(entry)
         local isOwned = owned(entry.info) > 0
@@ -539,6 +592,8 @@ local function computeStatic()
         for k in pairs(f.kinds) do staticCounts.source[k] = (staticCounts.source[k] or 0) + 1 end
         if f.event then staticCounts.source.event = (staticCounts.source.event or 0) + 1 end
         for p in pairs(f.profs) do staticCounts.prof[p] = (staticCounts.prof[p] or 0) + 1 end
+        if f.gold then staticCounts.gold = staticCounts.gold + 1 end
+        staticCounts.side[f.side] = (staticCounts.side[f.side] or 0) + 1
         local s = entry.info.size
         if s then staticCounts.size[s] = (staticCounts.size[s] or 0) + 1 end
         for id in pairs(f.tags) do staticCounts.tags[id] = (staticCounts.tags[id] or 0) + 1 end
@@ -563,6 +618,22 @@ local function buildSide(counts)
         local r = sideRow()
         setRow(r, s[2], counts[s[1]], status == s[1], 0, nil, nil, nil, s[1])
         r:SetScript("OnClick", function() status = s[1]; Browser.Refresh() end)
+    end
+    sideY = sideY + 10
+
+    header("Price", "Price")
+    if not collapsed.Price then
+        local r = sideRow()
+        setRow(r, GOLD, staticCounts.gold, isOn("gold", "yes"), 0)
+        r:SetScript("OnClick", function() toggle("gold", "yes") end)
+    end
+    sideY = sideY + 10
+
+    header("Faction", "Faction")
+    for _, s in ipairs(collapsed.Faction and {} or SIDES) do
+        local r = sideRow()
+        setRow(r, s[2], staticCounts.side[s[1]] or 0, isOn("side", s[1]), 0, nil, T.ATLAS[s[1]])
+        r:SetScript("OnClick", function() toggle("side", s[1]) end)
     end
     sideY = sideY + 10
 
@@ -721,6 +792,10 @@ function Browser.BuildFilterChips()
     if status then picks[#picks + 1] = { text = T.STATUS[status] and T.STATUS[status].label or status, st = status, off = function() status = nil end } end
     for _, s in ipairs(SOURCES) do
         if isOn("source", s[1]) then picks[#picks + 1] = { text = s[2], src = s[1], off = function() Browser.filters.source[s[1]] = nil end } end
+    end
+    if isOn("gold", "yes") then picks[#picks + 1] = { text = GOLD, off = function() Browser.filters.gold.yes = nil end } end
+    for _, s in ipairs(SIDES) do
+        if isOn("side", s[1]) then picks[#picks + 1] = { text = s[2], off = function() Browser.filters.side[s[1]] = nil end } end
     end
     for p in pairs(Browser.filters.prof or {}) do picks[#picks + 1] = { text = p, prof = p, off = function() Browser.filters.prof[p] = nil end } end
     for s in pairs(Browser.filters.size or {}) do picks[#picks + 1] = { text = T.SIZE and T.SIZE[s] or tostring(s), off = function() Browser.filters.size[s] = nil end } end
