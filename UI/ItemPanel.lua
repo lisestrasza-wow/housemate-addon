@@ -1,0 +1,1010 @@
+-- Housemate: the details panel. One item, laid out the same way every time:
+-- large 3D preview → name with placement cost on the right → size · expansion
+-- → 1 or 2 answer chips → how to get it → one extra section only when it helps
+-- (best character, closest character, reputation by character, quest done on,
+-- materials) → Wishlist, Track.
+
+local _, ns = ...
+local T = ns.Theme
+local ItemPanel = {}
+ns.ItemPanel = ItemPanel
+
+local WIDTH = 340          -- content width
+local PREVIEW_H = 230
+
+---------------------------------------------------------------------------
+-- Short answers (also used by the catalog tiles). No "you": the result may be an alt's.
+---------------------------------------------------------------------------
+-- Returns kind, text, progress (0..1, only for a single counted currency/money/item cost).
+function ItemPanel.Badge(res, kinds)
+    if not res then return "neutral", "" end
+    local e = res.best
+    if res.verdict == "none" then return "neutral", "" end
+    if res.verdict == "otherFaction" and e then return "restrict", e.offer.faction .. " only" end
+    if res.verdict == "eventOnly" and e and e.event then return "neutral", "Not now" end
+    if res.verdict == "shop" then return "other", T.KIND[(e and e.offer.kind) or "shop"] or "Shop" end
+    for _, r in ipairs(res.listedConditions or {}) do
+        if r.status == "short" then return "restrict", r.kind == "quest" and "Quest" or (T.REQ[r.kind] or r.kind) end
+    end
+    if res.verdict == "canGet" then return "good", "Can get now" end
+    if res.verdict == "short" and e then
+        for _, r in ipairs(e.requirements) do
+            if r.status == "short" then
+                if r.kind == "reputation" then return "restrict", r.standingText or "Reputation" end
+                if r.kind == "renown" or r.kind == "covenant" then return "restrict", r.standingText or "Renown" end
+                if r.kind == "after" then return "restrict", T.AFTER[r.after] end
+                if r.onlyFor or r.kind == "race" then return "restrict", (r.onlyFor or r.text) .. " only" end
+                if r.kind == "quest" then return "restrict", "Quest" end
+                if r.kind == "achievement" then return "restrict", "Achievement" end
+                return "restrict", "Locked"
+            end
+        end
+        local shortCosts, c1 = 0, nil
+        for _, c in ipairs(e.costs) do if c.status == "short" then shortCosts = shortCosts + 1; c1 = c1 or c end end
+        if c1 then
+            local p = (c1.have and c1.have > 0 and c1.need and c1.need > 0) and math.min(c1.have / c1.need, 1) or nil
+            if shortCosts > 1 then return "warn", "Short", p end
+            if c1.part.type == "money" then return "warn", "Need " .. T.Gold(c1.need - c1.have), p end
+            return "warn", "Need " .. T.Number(c1.need - c1.have), p
+        end
+        return "warn", "Short"
+    end
+    if res.verdict == "priceOkUnchecked" then return "good", "Price covered" end
+    return "other", kinds or ""
+end
+
+-- Long form for the details chips.
+local function longShort(res)
+    local e = res and res.best
+    if not e then return nil end
+    for _, r in ipairs(res.listedConditions or {}) do
+        if r.status == "short" then return "restrict", (r.kind == "quest" and "Needs quest: " or "Needs ") .. (r.text or "") end
+    end
+    for _, r in ipairs(e.requirements) do
+        if r.status == "short" then
+            if r.kind == "reputation" then return "restrict", "Needs " .. (r.text or "") .. ": " .. (r.standingText or "") end
+            if r.kind == "race" then return "restrict", "Sold to " .. (r.text or "") .. " characters only" end
+            if r.onlyFor then return "restrict", r.onlyFor .. " quest: " .. (r.text or "") end
+            if r.kind == "quest" then return "restrict", "Needs quest: " .. (r.text or "") end
+            if r.kind == "achievement" then return "restrict", "Needs achievement: " .. (r.text or "") end
+            if r.kind == "endeavor" then
+                local cur = ns.Endeavor and ns.Endeavor.Current()
+                if cur and cur.id == r.endeavorID and r.milestone then return "restrict", "Unlocks at Milestone " .. r.milestone end
+                return "restrict", "Needs endeavor: " .. (r.text or "")
+            end
+            if r.kind == "class" then return "restrict", (r.text or "") .. " only" end
+            if r.kind == "renown" or r.kind == "covenant" then return "restrict", "Needs " .. (r.text or "renown") .. (r.standingText and (": " .. r.standingText) or "") end
+            if r.kind == "after" then return "restrict", r.after == "treasure" and "Needs treasure: " .. (r.text or "") or (T.AFTER[r.after] .. " only") end
+        end
+    end
+    for _, c in ipairs(e.costs) do
+        if c.status == "short" then
+            if c.part.type == "money" then return "warn", "Need " .. T.Gold(c.need - c.have) .. " more" end
+            return "warn", "Need " .. T.Number(c.need - c.have) .. " more " .. T.CostName(c)
+        end
+    end
+    return "warn", "Can't buy yet"
+end
+
+---------------------------------------------------------------------------
+-- Where a drop is: Blizzard's Encounter Journal lists every dungeon and raid.
+---------------------------------------------------------------------------
+local instances
+local function loadInstances()
+    instances = {}
+    if not (EJ_GetNumTiers and EJ_SelectTier and EJ_GetInstanceByIndex) then return end
+    local current = EJ_GetCurrentTier and EJ_GetCurrentTier()
+    pcall(function()
+        for tier = 1, EJ_GetNumTiers() do
+            EJ_SelectTier(tier)
+            for _, raid in ipairs({ false, true }) do
+                local i = 1
+                while true do
+                    local id, name = EJ_GetInstanceByIndex(i, raid)
+                    if not id then break end
+                    if name then instances[name:lower()] = raid and "Raid" or "Dungeon" end
+                    i = i + 1
+                end
+            end
+        end
+    end)
+    -- put the Adventure Guide back on the tier it was showing
+    if current then pcall(EJ_SelectTier, current) end
+end
+function ItemPanel.Where(o)
+    local zone = o.zones and o.zones[1]
+    local n = (o.name or ""):lower()
+    if (not zone or zone == "") and n:find("^world") then return "World drop" end
+    if not zone or zone == "" then return nil end
+    if not instances then loadInstances() end
+    local key = zone:lower()
+    local kind = instances[key] or instances[(key:gsub("^the ", ""))]
+    if kind then return kind .. " · " .. zone end
+    return zone
+end
+
+---------------------------------------------------------------------------
+-- Widget pools
+---------------------------------------------------------------------------
+local function acquire(self, kind, make)
+    self.pool[kind] = self.pool[kind] or {}
+    self.used[kind] = (self.used[kind] or 0) + 1
+    local w = self.pool[kind][self.used[kind]]
+    if not w then w = make(); self.pool[kind][self.used[kind]] = w end
+    w:Show()
+    return w
+end
+local function releaseAll(self)
+    for kind, list in pairs(self.pool) do
+        for i = 1, #list do list[i]:Hide(); list[i]:ClearAllPoints() end
+        self.used[kind] = 0
+    end
+end
+
+local function text(self, str, font, indent, color, rightStr)
+    local fs = acquire(self, "text", function()
+        local f = self.content:CreateFontString(nil, "OVERLAY", "HousemateBody")
+        f:SetJustifyH("LEFT"); f:SetWordWrap(true); f:SetSpacing(2)
+        return f
+    end)
+    fs:SetFontObject(font or "HousemateBody")
+    fs:SetJustifyH("LEFT")
+    fs:SetPoint("TOPLEFT", self.content, "TOPLEFT", indent or 0, -self.cursor)
+    fs:SetWidth(WIDTH - (indent or 0) - (rightStr and 100 or 0))
+    fs:SetText(str or "")
+    if color then fs:SetTextColor(T.RGB(color)) else fs:SetTextColor(T.RGB(T.text)) end
+    local h = fs:GetStringHeight()
+    if rightStr then
+        local r = acquire(self, "rtext", function()
+            local f = self.content:CreateFontString(nil, "OVERLAY", "HousemateBody")
+            f:SetJustifyH("LEFT"); f:SetWordWrap(true)
+            return f
+        end)
+        r:SetFontObject("HousemateSmall")
+        r:SetWidth(100); r:SetJustifyH("RIGHT")
+        r:SetPoint("TOPRIGHT", self.content, "TOPLEFT", WIDTH, -self.cursor - 1)
+        r:SetText(rightStr); r:SetTextColor(T.RGB(T.muted))
+    end
+    self.cursor = self.cursor + h + 5
+    return fs
+end
+
+local function gap(self, h) self.cursor = self.cursor + (h or 8) end
+
+local function rule(self)
+    gap(self, 12) -- a clear row of space between sections
+    local t = acquire(self, "rule", function()
+        return T.Divider(self.content)
+    end)
+    t:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -self.cursor)
+    t:SetWidth(WIDTH)
+    gap(self, 12)
+end
+
+local function label(self, str, suffix) text(self, str:upper() .. (suffix and (" · " .. suffix) or ""), "HousemateTag", 0, T.label); gap(self, 2) end
+
+local CHIP_COL = {
+    good = { 0.09, 0.21, 0.15 }, warn = { 0.23, 0.18, 0.09 }, restrict = { 0.23, 0.11, 0.11 }, neutral = { 0.13, 0.15, 0.18 },
+    other = { 0.086, 0.165, 0.239 },
+}
+-- A row of chips: { {kind, text, atlas}, ... }
+local function chips(self, list)
+    if #list == 0 then return end
+    local x, rowH = 0, 26
+    for _, c in ipairs(list) do
+        local chip = acquire(self, "chip", function()
+            local f = CreateFrame("Frame", nil, self.content)
+            T.Flat(f)
+            f.icon = f:CreateTexture(nil, "OVERLAY"); f.icon:SetSize(14, 14); f.icon:SetPoint("LEFT", 7, 0)
+            f.fs = f:CreateFontString(nil, "OVERLAY", "HousemateTag")
+            return f
+        end)
+        local srcKind = type(c[1]) == "string" and c[1]:match("^tag:(.+)$")
+        if srcKind then
+            local hex = T.TAG[srcKind] or "B3B9C3"
+            local fill, border = T.TagFill(hex)
+            T.Flat(chip, fill, border, 4)
+            chip.fs:SetText(c[2]); chip.fs:SetTextColor(T.RGB(hex))
+            chip.srcIcon = T.SetSourceIcon(chip.icon, srcKind, srcKind == "profession" and c[2] or nil)
+        else
+            local col = CHIP_COL[c[1]] or CHIP_COL.neutral
+            T.Flat(chip, { col[1], col[2], col[3], 1 }, { col[1] + 0.08, col[2] + 0.08, col[3] + 0.08, 1 }, 4)
+            chip.fs:SetText(c[2])
+            chip.fs:SetTextColor(T.RGB(c[1] == "neutral" and "C9CED6" or c[1]))
+        end
+        chip.fs:ClearAllPoints()
+        local iconW = 0
+        if c[4] and T.SetStatusIcon(chip.icon, c[4]) then
+            iconW = 17
+        elseif srcKind and chip.srcIcon then
+            iconW = 17
+        elseif c[3] and T.HasAtlas(c[3]) then
+            chip.icon:SetTexCoord(0, 1, 0, 1)
+            chip.icon:SetAtlas(c[3]); chip.icon:Show(); iconW = 17
+        else
+            chip.icon:Hide()
+        end
+        chip.fs:SetPoint("LEFT", 8 + iconW, 0)
+        local w = math.min(chip.fs:GetStringWidth() + 18 + iconW, WIDTH)
+        if x > 0 and x + w > WIDTH then x = 0; self.cursor = self.cursor + rowH + 6 end
+        chip:SetSize(w, rowH)
+        chip:SetPoint("TOPLEFT", self.content, "TOPLEFT", x, -self.cursor)
+        x = x + w + 6
+    end
+    self.cursor = self.cursor + rowH + 10
+end
+
+local function icon(name)
+    local t = name and T.Atlas(name, 14)
+    return t and (t .. " ") or ""
+end
+
+---------------------------------------------------------------------------
+-- Pieces of the answer
+---------------------------------------------------------------------------
+local function owned(info)
+    return (info.totalNumStored or 0) + (info.remainingRedeemable or 0) + (info.totalNumPlaced or 0)
+end
+
+local function subjectOf(entry)
+    -- whose answer: the character picked in the top bar, else the current character
+    local w = ns.App.Warband(entry)
+    local me, pick
+    for _, x in ipairs(w) do
+        if x.char.isMe then me = x end
+        if ns.App.forKey ~= "warband" and x.char.key == ns.App.forKey then pick = x end
+    end
+    return pick or me, w
+end
+
+local function charName(x) return x.char.name or "" end
+
+local function keyCost(res)
+    local e = res and res.best
+    if not e then return nil end
+    for _, c in ipairs(e.costs) do if c.status == "short" then return c end end
+    return e.costs[1]
+end
+
+local function amountText(c)
+    if not (c and c.have and c.need) then return nil end
+    if c.part.type == "money" then return T.Gold(c.have) .. " / " .. T.Gold(c.need) end
+    return T.Number(c.have) .. " / " .. T.Number(c.need)
+end
+
+
+-- The quest still needed before a vendor sells it, as one place: { ids, during }.
+-- nil when the quest itself gives the decor, or nothing is left to do.
+local function questFirst(res)
+    if not (res and res.best and res.best.offer.kind == "vendor") or res.verdict == "canGet" then return nil end
+    local function open(list)
+        for _, r in ipairs(list or {}) do
+            if r.kind == "quest" and not r.isSource and r.ids and #r.ids > 0 and r.status ~= "met" then return r end
+        end
+    end
+    local r = open(res.best.requirements) or open(res.listedConditions)
+    return r and { ids = r.ids, text = r.text, during = res.best.offer.during } or nil
+end
+
+-- Offers to show together: vendors with the same requirements and price are one
+-- list, so a requirement is said once and never looks like several quests.
+local function offerGroups(res, anyOwn)
+    local groups, bySig = {}, {}
+    for _, e in ipairs(res.offers or {}) do
+        local o = e.offer
+        if o.kind ~= "note" and not (e.otherFaction and anyOwn) then
+            local g
+            if o.kind == "vendor" then
+                local sig = { tostring(e.otherFaction), e.otherFaction and o.faction or "", tostring(o.hint), tostring(o.priceHidden) }
+                for _, r in ipairs(e.requirements) do sig[#sig + 1] = (r.kind or "") .. (r.text or "") .. tostring(r.status) end
+                for _, c in ipairs(e.costs) do sig[#sig + 1] = T.CostText(c) .. tostring(c.status) end
+                for _, d in ipairs(o.details or {}) do sig[#sig + 1] = (d.kind or "") .. (d.name or "") end
+                sig = table.concat(sig, "|")
+                g = bySig[sig]
+                if not g then g = { places = {}, seen = {} }; bySig[sig] = g; groups[#groups + 1] = g end
+                for _, z in ipairs((o.zones and #o.zones > 0) and o.zones or { "" }) do
+                    local key = (o.name or "") .. "|" .. z
+                    if not g.seen[key] then
+                        g.seen[key] = true
+                        local known = ns.Vendors and ns.Vendors[key]
+                        g.places[#g.places + 1] = { name = o.name or "Vendor", zone = z, offer = o, at = #g.places,
+                            faction = (o.zoneFaction and o.zoneFaction[z]) or (known and ({ A = "Alliance", H = "Horde" })[known.f]) or (e.otherFaction and o.faction) or nil }
+                    end
+                end
+            else
+                g = {}; groups[#groups + 1] = g
+            end
+            g[#g + 1] = e
+        end
+    end
+    return groups
+end
+
+-- A vendor that sells it to another race only.
+local function raceBlocked(e)
+    for _, r in ipairs(e.requirements) do if r.kind == "race" and r.status == "short" then return true end end
+    return false
+end
+
+-- how to get it: the offers this character can use, then one line for the other faction.
+-- first = the quest shown above as step 1. Returns the way to the closest vendor.
+local function howToGet(self, res, isOwned, first)
+    local me = UnitFactionGroup("player")
+    local others = {}
+    local nearest
+    -- if every offer is the other faction's, show them in full (with the faction) instead of one line
+    local anyOwn = false
+    for _, e in ipairs(res.offers or {}) do if not e.otherFaction and e.offer.kind ~= "note" then anyOwn = true end end
+    local groups = offerGroups(res, anyOwn)
+    for _, g in ipairs(groups) do
+        if g.places and #g.places > 1 then
+            local own = {}
+            for _, p in ipairs(g.places) do if not p.faction or p.faction == me then own[#own + 1] = p end end
+            if #own > 0 and #own < #g.places then
+                for _, p in ipairs(g.places) do
+                    if p.faction and p.faction ~= me then others[#others + 1] = p.name .. (p.zone ~= "" and (", " .. p.zone) or "") end
+                end
+                g.places = own
+            end
+            -- closest first
+            for _, p in ipairs(g.places) do
+                p.way = ns.Directions.ForOffer({ kind = "vendor", name = p.name, zones = p.zone ~= "" and { p.zone } or {}, zoneFaction = p.offer.zoneFaction, faction = p.offer.faction })
+                p.effort = ns.Directions.Effort(p.way)
+            end
+            table.sort(g.places, function(a, b) if a.effort ~= b.effort then return a.effort < b.effort end return a.at < b.at end)
+            for _, e in ipairs(g) do if e == res.best and not e.otherFaction and not raceBlocked(e) then nearest = g.places[1].way end end
+        end
+    end
+    for _, e in ipairs(res.offers or {}) do
+        if e.otherFaction and anyOwn then
+            for _, z in ipairs((e.offer.zones and #e.offer.zones > 0) and e.offer.zones or { "" }) do
+                others[#others + 1] = (e.offer.name or "") .. (z ~= "" and (", " .. z) or "")
+            end
+        end
+    end
+    -- an achievement listed as its own way to get it isn't repeated at the vendors
+    local source = {}
+    for _, e in ipairs(res.offers or {}) do if (e.offer.kind == "achievement" or e.offer.kind == "treasure") and e.offer.name then source[e.offer.name] = true end end
+    if first then label(self, "2. Then buy it") end
+    for gi, g in ipairs(groups) do
+        local e = g[1]
+        local o = e.offer
+        if gi > 1 then gap(self, 4) end
+        local srcMark = ""
+        for _, r in ipairs(e.requirements) do
+            if r.isSource then srcMark = r.status == "met" and (" " .. icon(T.ATLAS.owned)) or "" end
+        end
+        for _, r in ipairs(e.requirements) do
+          if not r.isSource and not r.unlock and not ((r.kind == "achievement" or r.after == "treasure") and source[r.text or ""]) and not (first and r.kind == "quest" and r.text == first.text) then
+            local mark = r.status == "met" and icon(T.ATLAS.owned) or (r.status == "short" and icon(T.ATLAS.lock) or "")
+            local t = (r.kind == "quest" and "Quest: " or (r.kind == "achievement" and "Achievement: " or (r.kind == "endeavor" and "Endeavor: " or (r.kind == "class" and "Class: " or (r.kind == "covenant" and "Covenant: " or ""))))) .. (r.text or "")
+            if r.kind == "endeavor" then
+                local cur = ns.Endeavor and ns.Endeavor.Current()
+                if r.milestone and r.milestone > 0 then t = t .. " · Milestone " .. r.milestone end
+                if r.status == "met" then t = t .. " · running now"
+                elseif cur and cur.id == r.endeavorID then
+                    -- running, but this decor isn't on the vendor yet (or we can't tell)
+                    t = t .. " · running now, " .. cur.reached .. " of " .. cur.last .. " Milestones reached"
+                elseif cur then t = t .. " · your neighborhood is on " .. cur.title .. ". You can also buy it while visiting a neighborhood that runs this one." end
+            end
+            if r.kind == "race" then t = "Sold to " .. t .. " characters only" end
+            if r.kind == "after" then t = T.AfterText(r) end
+            if (r.kind == "reputation" or r.kind == "renown" or r.kind == "covenant") and r.standingText then t = t .. " · " .. r.standingText end
+            text(self, mark .. t, "HousemateBody", 0, r.status == "short" and "restrict" or nil)
+          end
+        end
+        local zones = table.concat(o.zones or {}, ", ")
+        if e.otherFaction and o.faction then zones = (zones ~= "" and (zones .. " · ") or "") .. o.faction end
+        if o.kind == "vendor" then
+            if #g.places > 1 then text(self, "Sold by any of these vendors:", "HousemateSmall", 0, T.muted) end
+            for _, p in ipairs(g.places) do
+                -- the faction only when it isn't yours
+                local f = p.faction and p.faction ~= me and p.faction or nil
+                local where = p.zone .. (f and ((p.zone ~= "" and " · " or "") .. f) or "")
+                text(self, icon(f and T.ATLAS[f]) .. "|cff" .. T.text .. p.name .. "|r" .. (where ~= "" and ("  |cff" .. T.muted .. where .. "|r") or ""), "HousemateBody", #g.places > 1 and 10 or 0)
+            end
+        elseif o.kind == "shop" or o.kind == "promotion" then
+            text(self, T.KIND[o.kind] .. (o.name and (": " .. o.name) or ""), "HousemateBody")
+        elseif o.kind == "drop" then
+            text(self, (T.KIND[o.kind] or o.kind) .. ": " .. (o.name or ""), "HousemateBody")
+            local where = ItemPanel.Where(o)
+            if where then text(self, where, "HousemateSmall", 0, T.muted) end
+        elseif o.kind == "profession" then
+            text(self, (T.KIND[o.kind] or o.kind) .. ": " .. (o.name or ""), "HousemateBody")
+            text(self, "Craft it, or buy it on the Auction House", "HousemateSmall", 0, T.muted)
+        else
+            text(self, (T.KIND[o.kind] or o.kind) .. ": " .. (o.name or "") .. srcMark .. (zones ~= "" and ("  |cff" .. T.muted .. zones .. "|r") or ""), "HousemateBody")
+        end
+        for _, d in ipairs(o.details or {}) do text(self, (T.KIND[d.kind] or d.kind) .. ": " .. (d.name or ""), "HousemateSmall", 0, T.muted) end
+        for _, c in ipairs(e.costs) do
+            local lead = isOwned and "Another costs " or ""
+            local mark = c.status == "met" and (" " .. icon(T.ATLAS.owned)) or ""
+            local have = (not isOwned and c.status == "short" and c.have) and amountText(c) or nil
+            text(self, lead .. T.CostText(c) .. mark, "HousemateBody", 0, nil, have)
+        end
+        if o.hint then text(self, o.hint, "HousemateSmall", 0, T.muted) end
+        if o.priceHidden then text(self, "Price not shown: Blizzard's catalog price is a placeholder", "HousemateSmall", 0, T.muted) end
+    end
+    if #others > 0 then
+        local f = me == "Horde" and "Alliance" or "Horde"
+        -- the same vendor can be listed twice: say each place once
+        local seen, uniq = {}, {}
+        for _, o in ipairs(others) do if not seen[o] then seen[o] = true; uniq[#uniq + 1] = o end end
+        text(self, icon(T.ATLAS[f]) .. f .. " characters can buy it from " .. table.concat(uniq, " · "), "HousemateSmall", 0, T.muted)
+    end
+    return nearest
+end
+
+-- How to start the quest this decor still needs: who gives it, where, and the next
+-- quest of its storyline for this character. first = it comes before buying (step 1).
+-- Returns { steps, spot } or nil, and whether the section was shown.
+function ItemPanel:QuestStart(res, sx, first)
+    if not (ns.QuestStart and sx) or res.verdict == "canGet" then return nil end
+    local ids = first and first.ids
+    for own = 1, 2 do -- your own faction's way first
+        for _, e in ipairs(res.offers or {}) do
+            if not ids and (own == 2 or not e.otherFaction) then
+                for _, r in ipairs(e.requirements) do
+                    if r.kind == "quest" and r.ids and #r.ids > 0 and r.status ~= "met" then ids = r.ids; break end
+                end
+            end
+        end
+    end
+    for _, r in ipairs(res.listedConditions or {}) do
+        if not ids and r.kind == "quest" and r.ids and #r.ids > 0 and r.status ~= "met" then ids = r.ids end
+    end
+    if not ids then return nil end
+    local c = sx.char
+    local faction = (c.snap and c.snap.faction) or c.faction or UnitFactionGroup("player")
+    local q = ns.QuestStart.For(ids, faction, c.isMe or false, c.snap and c.snap.questDone)
+    if not q then return nil end
+    faction = q.otherFaction or faction
+    local st = q.next
+    rule(self)
+    label(self, first and (first.during and "1. Accept the quest" or "1. Do the quest first") or "How to start the quest", q.otherFaction)
+    local need = ns.QuestStart.Title(q.quest.id) or (first and first.text) or ""
+    if first then text(self, icon(T.ATLAS.lock) .. "Quest: " .. need, "HousemateBody", 0, "restrict")
+    elseif q.next == q.quest then text(self, need, "HousemateBody") end
+    if q.onlyFor then text(self, "Only for: " .. q.onlyFor, "HousemateBody", 0, "restrict") end
+    if q.next ~= q.quest then
+        text(self, q.line .. " storyline · " .. q.count .. " of " .. q.total .. " quests done", "HousemateSmall", 0, T.muted)
+        text(self, (q.count == 0 and "Start with: " or "Next quest: ") .. (ns.QuestStart.Title(st.id) or ""), "HousemateBody")
+    end
+    if q.active then
+        text(self, "It's in your quest log. Follow it from there.", "HousemateBody", 0, T.muted)
+        return nil, true
+    end
+    -- a starting zone: nobody can travel there
+    local newRace = st.spot and ns.Corrections.startingZone[st.spot.map]
+    if newRace then
+        local race = ns.RaceName(newRace)
+        text(self, "It's in the " .. race .. " starting zone. Only a new " .. race .. " character can do it, before leaving that zone.", "HousemateBody")
+        return nil, true
+    end
+    local steps, spot, zone = ns.QuestStart.Directions(st, faction)
+    local where = zone and zone ~= "" and (", " .. zone) or ""
+    if st.how == "own" then text(self, "Offered on its own" .. where, "HousemateBody")
+    elseif st.how == "map" then text(self, "Picked at the Scouting Map" .. where, "HousemateBody")
+    elseif st.giver then text(self, "Get it from " .. st.giver .. where, "HousemateBody")
+    elseif where ~= "" then text(self, "Starts in " .. zone, "HousemateBody") end
+    if st.how then return nil, true end
+    if steps and #steps > 0 then
+        for _, line in ipairs(ns.Directions.Lines(steps)) do text(self, line, "HousemateBody") end
+        self.pinLoc, self.pinLabel = spot, "Pin quest"
+        return { steps = steps, spot = spot }, true
+    end
+    return nil, true
+end
+
+-- Where the storyline behind an achievement starts, when it's what's left to do.
+function ItemPanel:AchievementStart(res, sx)
+    if not sx or res.verdict == "canGet" then return nil end
+    local c = sx.char
+    local faction = (c.snap and c.snap.faction) or c.faction or UnitFactionGroup("player")
+    for _, e in ipairs(res.offers or {}) do
+        for _, r in ipairs(e.requirements) do
+            for _, id in ipairs(r.kind == "achievement" and r.status ~= "met" and r.ids or {}) do
+                local a = ns.Corrections.achievementStart[id]
+                a = a and a[faction]
+                if a then
+                    rule(self)
+                    label(self, "How to start the achievement")
+                    local done = c.snap and c.snap.questDone and c.snap.questDone(a.quest)
+                    local on = c.isMe and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(a.quest)
+                    if done or on then
+                        text(self, "You've started its storyline. Follow it from your quest log.", "HousemateBody", 0, T.muted)
+                        return nil, true
+                    end
+                    local info = C_Map.GetMapInfo(a.map)
+                    local zone = info and info.name or ""
+                    text(self, "Start with: " .. (ns.QuestStart.Title(a.quest) or a.title), "HousemateBody")
+                    text(self, "Get it from " .. a.giver .. (zone ~= "" and (", " .. zone) or ""), "HousemateBody")
+                    local steps, spot = ns.Directions.Steps({ map = a.map, x = a.x, y = a.y }, zone, a.giver, faction)
+                    for _, line in ipairs(ns.Directions.Lines(steps)) do text(self, line, "HousemateBody") end
+                    self.pinLoc, self.pinLabel = spot, "Pin quest"
+                    return { steps = steps, spot = spot }, true
+                end
+            end
+        end
+    end
+end
+
+-- materials for a crafted item (Housing Decor Guide recipe data; counts from the game)
+local function materials(self, entry)
+    local rec = ns.Recipes and entry.info.itemID and ns.Recipes[entry.info.itemID]
+    if not rec then return nil end
+    rule(self)
+    label(self, "Materials")
+    local missing = 0
+    for _, m in ipairs(rec.r) do
+        local id, qty = m[1], m[2]
+        local have = 0
+        local ok, n = pcall(C_Item.GetItemCount, id, true, false, true, true)
+        if ok and n then have = n end
+        local name = T.ItemName(id) or (ns.RecipeMaterialNames and ns.RecipeMaterialNames[id]) or "..."
+        local ic = C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)
+        local mark = have >= qty and icon(T.ATLAS.owned) or icon(T.ATLAS.lock)
+        if have < qty then missing = missing + 1 end
+        text(self, (ic and ("|T" .. ic .. ":16|t ") or "") .. name, "HousemateBody", 0, nil, T.Number(have) .. " / " .. qty .. " " .. mark)
+    end
+    text(self, "Counts your bags, bank and Warband Bank", "HousemateSmall", 0, T.muted)
+    return missing, rec
+end
+
+---------------------------------------------------------------------------
+-- Render
+---------------------------------------------------------------------------
+function ItemPanel:Render()
+    local entry = self.entry
+    releaseAll(self)
+    self.cursor = 0
+    if not entry then
+        self.preview:Hide(); self.bigIcon:Hide()
+        for _, b in pairs(self.buttons) do b:Hide() end
+        if self.copyName then self.copyName:Hide() end
+        -- centered in the panel
+        local fs = acquire(self, "empty", function()
+            local f = self.frame:CreateFontString(nil, "OVERLAY", "HousemateBody")
+            f:SetJustifyH("CENTER"); f:SetPoint("CENTER", self.frame, "CENTER", 0, 0)
+            return f
+        end)
+        fs:SetPoint("CENTER", self.frame, "CENTER", 0, 0)
+        fs:SetText("Select decor to see how to get it."); fs:SetTextColor(T.RGB(T.muted))
+        self.content:SetHeight(1)
+        return
+    end
+    ns.App.RefreshInfo(entry) -- counts as they are now
+    local info = entry.info
+    self.vendorLoc, self.pinLoc = nil, nil
+    local sx, w = subjectOf(entry)
+    local res = sx and sx.res
+    local isOwned = owned(info) > 0
+
+    -- preview: Blizzard's own model scene, as in the catalog
+    self:ShowModel(info)
+
+    -- name, placement cost on the right (Blizzard's house icon string)
+    local q = info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
+    local cost = T.PlacementCost(info.placementCost or 0)
+    local nameTop = self.cursor
+    local nameFS = text(self, (q and q.hex or "|cffffffff") .. (info.name or "") .. "|r", "HousemateLarge", 0, nil)
+    nameFS:SetWidth(WIDTH - 56)
+    if not self.copyName then self.copyName = T.CopyButton(self.content) end
+    self.copyName:ClearAllPoints()
+    self.copyName:SetPoint("TOPRIGHT", self.content, "TOPLEFT", WIDTH, -(nameTop + 1))
+    self.copyName:SetScript("OnClick", function() T.Copy(info.name or "") end)
+    self.copyName:Show()
+    local metaTop = self.cursor
+    local costFS = acquire(self, "cost", function()
+        local f = self.content:CreateFontString(nil, "OVERLAY", "HousemateBody")
+        f:SetJustifyH("RIGHT")
+        return f
+    end)
+    costFS:SetText(cost)
+    costFS:SetPoint("TOPRIGHT", self.content, "TOPLEFT", WIDTH, -metaTop)
+    local meta = { T.SIZE[info.size] }
+    local exp = ns.Browser and ns.Browser.ExpansionName and ns.Browser.ExpansionName(entry)
+    if exp then meta[#meta + 1] = exp end
+    if info.canCustomize then meta[#meta + 1] = "Dyeable" end
+    -- Blizzard's own words for where it can go
+    if info.isAllowedOutdoors == false then meta[#meta + 1] = HOUSING_DECOR_ONLY_PLACEABLE_INSIDE or "Only placeable inside" end
+    if info.isAllowedIndoors == false then meta[#meta + 1] = HOUSING_DECOR_ONLY_PLACEABLE_OUTSIDE or "Only placeable outside" end
+    local metaFS = text(self, table.concat(meta, " · "), "HousemateSmall", 0, T.muted)
+    metaFS:SetWidth(WIDTH - 70)
+    gap(self, 6)
+
+    -- the answer, in 1 or 2 chips
+    local list, extra = {}, nil
+    local altCan = {}
+    for _, x in ipairs(w) do
+        if x ~= sx and x.res.verdict == "canGet" then altCan[#altCan + 1] = x end
+    end
+    if isOwned then
+        list[#list + 1] = { "good", "Collected " .. owned(info), nil, "collected" }
+        local placed, stored = info.totalNumPlaced or 0, (info.totalNumStored or 0) + (info.remainingRedeemable or 0)
+        if placed + stored > 0 then list[#list + 1] = { "neutral", "Placed: " .. T.Number(placed) .. " · Storage: " .. T.Number(stored) } end
+    elseif res then
+        local v = res.verdict
+        local who = sx.char.name or ""
+        if v == "canGet" then
+            list[#list + 1] = { "good", "Can get now · " .. who, nil, "canNow" }
+        elseif v == "otherFaction" then
+            list[#list + 1] = { "restrict", res.best.offer.faction .. " only", T.ATLAS[res.best.offer.faction] }
+            if #altCan > 0 then list[#list + 1] = { "good", "Can get now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best" end
+        elseif v == "eventOnly" then
+            list[#list + 1] = { "neutral", "Only during " .. res.best.event.label, T.ATLAS.clock }
+            local covered = true
+            for _, c in ipairs(res.best.costs) do if c.status ~= "met" then covered = false end end
+            if covered and #res.best.costs > 0 then list[#list + 1] = { "good", "Price covered" } end
+            extra = "event"
+        elseif v == "short" then
+            local k, t = longShort(res)
+            list[#list + 1] = { k, t, nil, k == "warn" and "close" or "cantYet" }
+            if #altCan > 0 then list[#list + 1] = { "good", "Can get now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best"
+            else extra = "closest" end
+        elseif v == "shop" then
+            local k = (res.best and res.best.offer.kind) or "shop"
+            list[#list + 1] = { "tag:" .. k, T.KIND[k] or "Shop" }
+        elseif v == "priceOkUnchecked" then
+            list[#list + 1] = { "good", "Price covered" }
+        else
+            -- one chip per way to get it, each in its source colour
+            local seen = {}
+            for _, e in ipairs(res.offers or {}) do
+                local k = e.offer.kind
+                if k ~= "note" and not seen[k] then
+                    seen[k] = true
+                    local label = T.KIND[k] or k
+                    if k == "profession" and e.offer.name then
+                        for _, p in ipairs({ "Alchemy", "Blacksmithing", "Cooking", "Enchanting", "Engineering", "Inscription", "Jewelcrafting", "Leatherworking", "Tailoring" }) do
+                            if e.offer.name:find(p, 1, true) then label = p end
+                        end
+                    end
+                    list[#list + 1] = { "tag:" .. k, label }
+                end
+            end
+        end
+    end
+    chips(self, list)
+
+    -- progress toward the price, same bar as the catalog tile, numbers in the same color
+    if not isOwned and res then
+        local _, _, p = ItemPanel.Badge(res)
+        local k = keyCost(res)
+        if p and k and k.have and k.need then
+            local bar = acquire(self, "bar", function() return T.Bar(self.content, 6) end)
+            bar:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -(self.cursor + 6))
+            bar:SetWidth(WIDTH - 120)
+            bar:SetProgress(p)
+            local num = acquire(self, "rtext", function()
+                local f = self.content:CreateFontString(nil, "OVERLAY", "HousemateBody")
+                f:SetJustifyH("LEFT"); f:SetWordWrap(true)
+                return f
+            end)
+            num:SetFontObject("HousemateBold"); num:SetWidth(112); num:SetJustifyH("RIGHT")
+            num:SetPoint("TOPRIGHT", self.content, "TOPLEFT", WIDTH, -self.cursor)
+            num:SetText(amountText(k) or ""); num:SetTextColor(T.RGB(T.ProgressColor(p)))
+            self.cursor = self.cursor + 24
+        end
+    end
+
+    -- how to get it
+    -- (a quest the vendor waits for comes first, as step 1)
+    local first, quest, shown, nearest = questFirst(res), nil, nil, nil
+    if first then
+        quest, shown = self:QuestStart(res, sx, first)
+        if not shown then first = nil end
+    end
+    if res then
+        rule(self)
+        for _, r in ipairs(res.listedConditions or {}) do
+          if not (first and r.kind == "quest" and r.text == first.text) then
+            local mark = r.status == "met" and icon(T.ATLAS.owned) or (r.status == "short" and icon(T.ATLAS.lock) or "")
+            text(self, mark .. (T.REQ[r.kind] or r.kind) .. ": " .. (r.text or ""), "HousemateBody", 0, r.status == "short" and "restrict" or nil)
+          end
+        end
+        nearest = howToGet(self, res, isOwned, first)
+    end
+
+    -- directions to the best source with a place: yours first, else the other
+    -- faction's (labeled). Same steps as the Vendors tab.
+    if not first and not isOwned and res then
+        quest, shown = self:QuestStart(res, sx)
+        if not shown then quest, shown = self:AchievementStart(res, sx) end
+    end
+    if not quest and res and ns.Directions then
+        local to = nearest
+        local function try(test, any)
+            if to then return end
+            for _, e in ipairs(res.offers or {}) do
+                local r = test(e) and ns.Directions.ForOffer(e.offer)
+                if r and (any or not r.faction) then to = r; return end
+            end
+        end
+        -- a treasure the vendor waits for comes before the vendor
+        local after = res.best and res.best.offer.after == "treasure" and not isOwned
+        if after then to = nil; try(function(e) return e.offer.kind == "treasure" end) end
+        -- (never to a vendor that sells it to another race only)
+        try(function(e) return e == res.best and not e.otherFaction and not raceBlocked(e) end)
+        try(function(e) return not e.otherFaction and e.offer.kind == "vendor" and not raceBlocked(e) end)
+        try(function(e) return not e.otherFaction and not raceBlocked(e) end)
+        try(function(e) return not raceBlocked(e) end, true)
+        -- the only place sells it to another race: the way there, labeled for that race
+        local forRace
+        if not to then
+            try(raceBlocked, true)
+            for _, e in ipairs(to and res.offers or {}) do if raceBlocked(e) then forRace = ns.RaceNames(e.offer.races); break end end
+        end
+        if to then
+            self.pinLoc, self.pinLabel = to.spot, to.name and "Pin vendor" or "Pin entrance"
+            if not to.faction then self.vendorLoc = to.spot end
+            rule(self)
+            -- name the character only when we're sure it can get it now
+            local mine = ns.App.Result and ns.App.Result(entry)
+            label(self, "Directions", forRace or to.faction or (not isOwned and mine and mine.verdict == "canGet" and UnitName("player")) or nil)
+            for _, line in ipairs(ns.Directions.Lines(to.steps)) do text(self, line, "HousemateBody") end
+        end
+    end
+
+    -- one extra section, only when it helps
+    if not isOwned and res then
+        local e = res.best
+        local shortReq, questReq
+        for _, r in ipairs(e and e.requirements or {}) do
+            if r.status == "short" then shortReq = r end
+            if r.kind == "quest" and r.ids then questReq = r end
+        end
+        if extra == "best" then
+            rule(self); label(self, "Best character")
+            for i, x in ipairs(altCan) do
+                if i > 4 then break end
+                text(self, icon(T.ATLAS.owned) .. charName(x), "HousemateBody", 0, nil, amountText(keyCost(x.res)))
+            end
+        elseif shortReq and shortReq.kind == "reputation" and shortReq.factionID then
+            rule(self); label(self, "Reputation by character")
+            for _, x in ipairs(w) do
+                local st = x.char.snap and x.char.snap.reaction and x.char.snap.reaction(shortReq.factionID)
+                if st then text(self, charName(x), "HousemateBody", 0, nil, ns.StandingName(shortReq.factionID, st)) end
+            end
+        elseif questReq then
+            -- who finished the quest: the decor is unlocked for them
+            rule(self); label(self, "Quest done on")
+            local any = false
+            for _, x in ipairs(w) do
+                local done = false
+                for _, id in ipairs(questReq.ids) do if x.char.snap.questDone and x.char.snap.questDone(id) then done = true end end
+                if done then any = true; text(self, icon(T.ATLAS.owned) .. charName(x)) end
+            end
+            if not any then text(self, "None of your characters yet", "HousemateBody", 0, T.muted) end
+        elseif extra == "closest" then
+            local k = keyCost(res)
+            if k and k.status == "short" and k.part and (k.part.type == "currency" or k.part.type == "money" or k.part.type == "item") then
+                local rows = {}
+                for _, x in ipairs(w) do
+                    local c = keyCost(x.res)
+                    if c and c.have and c.need then rows[#rows + 1] = { x = x, have = c.have, c = c } end
+                end
+                table.sort(rows, function(a, b) return a.have > b.have end)
+                if #rows > 0 then
+                    rule(self); label(self, "Closest character")
+                    for i = 1, math.min(3, #rows) do text(self, charName(rows[i].x), "HousemateBody", 0, nil, amountText(rows[i].c)) end
+                end
+            end
+        elseif extra == "event" and e and e.event then
+            rule(self); label(self, "When")
+            if e.event.next then
+                text(self, "Next: " .. ns.Events.FormatTime(e.event.next))
+                local b = acquire(self, "clock", function()
+                    local x = CreateFrame("Button", nil, self.content); x:SetHeight(18)
+                    x.fs = x:CreateFontString(nil, "OVERLAY", "HousemateMuted"); x.fs:SetPoint("LEFT")
+                    x:SetScript("OnEnter", function(s) s.fs:SetTextColor(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3]) end)
+                    x:SetScript("OnLeave", function(s) s.fs:SetTextColor(T.RGB(T.muted)) end)
+                    x:SetScript("OnClick", function() ns.Events.UseRealmTime(not ns.Events.UseRealmTime()); self:Render() end)
+                    return x
+                end)
+                b.fs:SetTextColor(T.RGB(T.muted))
+                b.fs:SetText(ns.Events.ClockName() .. " · show " .. (ns.Events.UseRealmTime() and "local time" or "realm time"))
+                b:SetWidth(b.fs:GetStringWidth() + 4)
+                b:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -self.cursor)
+                self.cursor = self.cursor + 22
+            else text(self, "Not in the calendar yet", "HousemateBody", 0, T.muted) end
+        end
+    end
+
+    -- materials for crafted decor
+    materials(self, entry)
+
+    -- actions
+    gap(self, 10)
+    self:Actions(entry)
+    self.content:SetHeight(self.cursor + 8)
+end
+
+function ItemPanel:Actions(entry)
+    local id = entry.recordID
+    local x = 0
+    local function add(key, label, primary, width, onClick)
+        local b = self.buttons[key]
+        if not b then b = T.Button(self.content, label, width, primary); self.buttons[key] = b end
+        b:SetLabel(label)
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", self.content, "TOPLEFT", x, -self.cursor)
+        b:SetScript("OnClick", onClick)
+        b:Show()
+        x = x + width + 8
+    end
+    for _, b in pairs(self.buttons) do b:Hide() end
+    local saved = ns.App.wishlist and ns.App.wishlist[id]
+    add("wish", saved and "On wishlist" or "Add to wishlist", not saved, 130, function() ns.App.ToggleWishlist(id); self:Render() end)
+    local CT = C_ContentTracking
+    if CT and Enum.ContentTrackingType and CT.IsTrackable(Enum.ContentTrackingType.Decor, id) then
+        local tracking = CT.IsTracking(Enum.ContentTrackingType.Decor, id)
+        local loc = self.vendorLoc
+        add("track", tracking and "Untrack" or "Track", false, 84, function()
+            local starting = not CT.IsTracking(Enum.ContentTrackingType.Decor, id)
+            -- the same call Blizzard's catalog makes
+            if Blizzard_HousingCatalogUtil and Blizzard_HousingCatalogUtil.TrackHousingDecorID then
+                Blizzard_HousingCatalogUtil.TrackHousingDecorID(id)
+            elseif CT.IsTracking(Enum.ContentTrackingType.Decor, id) then
+                CT.StopTracking(Enum.ContentTrackingType.Decor, id, Enum.ContentTrackingStopType.Manual)
+            else
+                CT.StartTracking(Enum.ContentTrackingType.Decor, id)
+            end
+            -- Blizzard picks which vendor to point at, sometimes the other
+            -- faction's. Point the arrow at your own faction's vendor instead.
+            if starting and loc then C_Timer.After(0.1, function() ns.Directions.Track(loc) end) end
+            C_Timer.After(0.2, function() self:Render() end)
+        end)
+    end
+    if self.pinLoc then
+        local loc = self.pinLoc
+        add("pin", self.pinLabel, false, 104, function() ns.Directions.Track(loc) end)
+    end
+    self.cursor = self.cursor + 30
+    -- something looks wrong? one click gives a report to paste on GitHub
+    local link = acquire(self, "report", function()
+        local b = CreateFrame("Button", nil, self.content)
+        b:SetHeight(20)
+        b.fs = b:CreateFontString(nil, "OVERLAY", "HousemateBody"); b.fs:SetPoint("LEFT")
+        b.fs:SetText("Report a problem")
+        b:SetWidth(b.fs:GetStringWidth() + 4)
+        -- underlined and blue, like a link
+        b.line = b:CreateTexture(nil, "OVERLAY"); b.line:SetHeight(1)
+        b.line:SetPoint("TOPLEFT", b.fs, "BOTTOMLEFT", 0, -1); b.line:SetPoint("TOPRIGHT", b.fs, "BOTTOMRIGHT", 0, -1)
+        local function paint(hex) b.fs:SetTextColor(T.RGB(hex)); b.line:SetColorTexture(T.RGB(hex)) end
+        b.paint = paint
+        b:SetScript("OnEnter", function() paint("FFFFFF") end)
+        b:SetScript("OnLeave", function() paint(T.LINK) end)
+        return b
+    end)
+    link.paint(T.LINK)
+    link:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -(self.cursor + 22))
+    local entry = self.entry
+    link:SetScript("OnClick", function() T.Report("item", ns.ErrorLog.ItemReport(entry), entry.info.name) end)
+    self.cursor = self.cursor + 48
+end
+
+-- 3D model, the way Blizzard's catalog preview does it; the big icon when there's no model.
+function ItemPanel:ShowModel(info)
+    local ok = false
+    if info.asset and self.scene then
+        ok = pcall(function()
+            local sceneID = info.uiModelSceneID or (Constants and Constants.HousingCatalogConsts and Constants.HousingCatalogConsts.HOUSING_CATALOG_DECOR_MODELSCENEID_DEFAULT)
+            local force = self.lastRecord ~= info.recordID
+            self.lastRecord = info.recordID
+            self.scene:TransitionToModelSceneID(sceneID, CAMERA_TRANSITION_TYPE_IMMEDIATE, CAMERA_MODIFICATION_TYPE_DISCARD, force)
+            local actor = self.scene:GetActorByTag("decor")
+            if not actor then error("no actor") end
+            actor:SetPreferModelCollisionBounds(true)
+            actor:SetModelByFileID(info.asset)
+        end)
+    end
+    self.preview:Show()
+    if ok then
+        self.scene:Show(); if self.controls then self.controls:Show() end
+        self.bigIcon:Hide()
+    else
+        if self.scene then self.scene:Hide() end
+        if self.controls then self.controls:Hide() end
+        if info.iconTexture then self.bigIcon:SetTexture(info.iconTexture)
+        elseif info.iconAtlas then self.bigIcon:SetAtlas(info.iconAtlas) end
+        self.bigIcon:Show()
+    end
+end
+
+function ItemPanel:SetEntry(entry)
+    self.entry = entry
+    ItemPanel.current = self
+    self:Render()
+end
+
+function ItemPanel.Create(parent)
+    local self = setmetatable({ pool = {}, used = {}, buttons = {} }, { __index = ItemPanel })
+    local frame = CreateFrame("Frame", nil, parent)
+    T.Flat(frame, T.panel, T.line, 12)
+    self.frame = frame
+
+    -- preview area
+    local preview = CreateFrame("Frame", nil, frame)
+    T.Flat(preview, { 0.10, 0.10, 0.12, 1 }, T.line, 8)
+    preview:SetPoint("TOPLEFT", 12, -12)
+    preview:SetPoint("TOPRIGHT", -12, -12)
+    preview:SetHeight(PREVIEW_H)
+    self.preview = preview
+    local okScene, scene = pcall(CreateFrame, "ModelScene", nil, preview, "PanningModelSceneMixinTemplate")
+    if okScene and scene then
+        scene:SetPoint("TOPLEFT", 1, -1); scene:SetPoint("BOTTOMRIGHT", -1, 30)
+        self.scene = scene
+        local okC, controls = pcall(CreateFrame, "Frame", nil, preview, "ModelSceneControlFrameTemplate")
+        if okC and controls then
+            controls:SetPoint("BOTTOM", 0, 6)
+            pcall(controls.SetModelScene, controls, scene)
+            self.controls = controls
+        end
+    end
+    self.bigIcon = preview:CreateTexture(nil, "ARTWORK")
+    self.bigIcon:SetSize(128, 128)
+    self.bigIcon:SetPoint("CENTER")
+    self.bigIcon:Hide()
+
+    -- text below
+    local scroll = CreateFrame("ScrollFrame", nil, frame, "ScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 2, -12)
+    scroll:SetPoint("BOTTOMRIGHT", -26, 10)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(WIDTH, 10)
+    scroll:SetScrollChild(content)
+    self.content = content
+    self:Render()
+    return self
+end
+
+ItemPanel.WIDTH = WIDTH + 24 + 26
+
+-- A standalone 3D preview (used by Vendors and Reputation): Blizzard's model
+-- scene with turn / zoom / reset controls, the icon when there's no model.
+function ItemPanel.NewPreview(parent, height)
+    local pv = CreateFrame("Frame", nil, parent)
+    T.Flat(pv, { 0.10, 0.10, 0.12, 1 }, T.line, 8)
+    pv:SetHeight(height or 200)
+    local okS, scene = pcall(CreateFrame, "ModelScene", nil, pv, "PanningModelSceneMixinTemplate")
+    if okS and scene then
+        scene:SetPoint("TOPLEFT", 1, -1); scene:SetPoint("BOTTOMRIGHT", -1, 30)
+        pv.scene = scene
+        local okC, controls = pcall(CreateFrame, "Frame", nil, pv, "ModelSceneControlFrameTemplate")
+        if okC and controls then
+            controls:SetPoint("BOTTOM", 0, 6)
+            pcall(controls.SetModelScene, controls, scene)
+            pv.controls = controls
+        end
+    end
+    pv.icon = pv:CreateTexture(nil, "ARTWORK"); pv.icon:SetSize(96, 96); pv.icon:SetPoint("CENTER", 0, 10); pv.icon:Hide()
+    pv.cap = pv:CreateFontString(nil, "OVERLAY", "HousemateSmall"); pv.cap:SetPoint("TOPLEFT", 10, -8); pv.cap:SetPoint("RIGHT", -10, 0)
+    pv.cap:SetJustifyH("LEFT"); pv.cap:SetWordWrap(false)
+    function pv:ShowItem(info, caption)
+        self.cap:SetText(caption or (info and info.name) or "")
+        if not info then if self.scene then self.scene:Hide() end; self.icon:Hide(); return end
+        local ok = false
+        if info.asset and self.scene then
+            ok = pcall(function()
+                local sceneID = info.uiModelSceneID or (Constants and Constants.HousingCatalogConsts and Constants.HousingCatalogConsts.HOUSING_CATALOG_DECOR_MODELSCENEID_DEFAULT)
+                local force = self.lastRecord ~= info.recordID
+                self.lastRecord = info.recordID
+                self.scene:TransitionToModelSceneID(sceneID, CAMERA_TRANSITION_TYPE_IMMEDIATE, CAMERA_MODIFICATION_TYPE_DISCARD, force)
+                local actor = self.scene:GetActorByTag("decor")
+                if not actor then error("no actor") end
+                actor:SetPreferModelCollisionBounds(true)
+                actor:SetModelByFileID(info.asset)
+            end)
+        end
+        if ok then
+            self.scene:Show(); if self.controls then self.controls:Show() end; self.icon:Hide()
+        else
+            if self.scene then self.scene:Hide() end
+            if self.controls then self.controls:Hide() end
+            if info.iconTexture then self.icon:SetTexture(info.iconTexture) elseif info.iconAtlas then self.icon:SetAtlas(info.iconAtlas) end
+            self.icon:Show()
+        end
+    end
+    return pv
+end
