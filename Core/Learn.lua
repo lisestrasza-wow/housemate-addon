@@ -40,19 +40,54 @@ function Learn.Parse(text, recordID)
     return { kind = "text", name = rest } -- shown as written, never treated as met
 end
 
-local function scan()
-    local saved = ns.App.saved
-    if not (saved and ns.Catalog.ready and GetMerchantNumItems and C_TooltipInfo and C_TooltipInfo.GetMerchantItem) then return end
-    saved.learned = saved.learned or {}
-    saved.learnedVendors = saved.learnedVendors or {}
-    local vendor = UnitName("npc")
-    if not vendor then return end
-    local zone = GetZoneText and GetZoneText() or ""
-    local changed = false
+local function hidden(v) return issecretvalue and issecretvalue(v) or false end
+
+-- Housing decor by item class, for decor the catalog doesn't list yet.
+local function isDecor(itemID)
+    local _, _, _, _, _, class, sub = C_Item.GetItemInfoInstant(itemID)
+    return Enum.ItemClass and Enum.ItemClass.Housing ~= nil and class == Enum.ItemClass.Housing and sub == 0
+end
+
+-- The open merchant window, read once: who sells, where you stand, and the
+-- decor for sale. Shared by scan() below and Core/DevCollector.lua. nil when
+-- no vendor is open or the catalog isn't read yet.
+-- { name, npcID, zone, map, x, y (0-100), faction = "A"|"H"|nil, items = { { slot, itemID, entry }, ... } }
+function Learn.ReadMerchant()
+    if not (ns.Catalog.ready and GetMerchantNumItems) then return nil end
+    local name = UnitName("npc")
+    if not name or hidden(name) then return nil end
+    local m = { name = name, zone = GetZoneText and GetZoneText() or "", items = {} }
+    local guid = UnitGUID("npc")
+    if guid and not hidden(guid) then
+        local kind, _, _, _, _, id = strsplit("-", guid)
+        if kind == "Creature" or kind == "Vehicle" then m.npcID = tonumber(id) end
+    end
+    -- the vendor's own faction, as the game reports it (nil for neutral vendors)
+    m.faction = ({ Alliance = "A", Horde = "H" })[UnitFactionGroup("npc") or ""]
+    local map = C_Map.GetBestMapForUnit("player")
+    local pos = map and C_Map.GetPlayerMapPosition(map, "player")
+    if pos and pos.x then m.map, m.x, m.y = map, pos.x * 100, pos.y * 100 end
     for i = 1, GetMerchantNumItems() do
         local link = GetMerchantItemLink(i)
-        local itemID = link and C_Item.GetItemInfoInstant(link)
+        local itemID = link and C_Item.GetItemInfoInstant(link) or (GetMerchantItemID and GetMerchantItemID(i))
         local entry = itemID and entryForItem(itemID)
+        if entry or (itemID and isDecor(itemID)) then m.items[#m.items + 1] = { slot = i, itemID = itemID, entry = entry } end
+    end
+    return m
+end
+
+local function scan()
+    local m = Learn.ReadMerchant()
+    if not m then return end
+    if ns.DevCollector then pcall(ns.DevCollector.Save, m) end
+    local saved = ns.App.saved
+    if not (saved and C_TooltipInfo and C_TooltipInfo.GetMerchantItem) then return end
+    saved.learned = saved.learned or {}
+    saved.learnedVendors = saved.learnedVendors or {}
+    local vendor, zone = m.name, m.zone
+    local changed = false
+    for _, it in ipairs(m.items) do
+        local i, entry = it.slot, it.entry
         if entry then
             local ok, data = pcall(C_TooltipInfo.GetMerchantItem, i)
             local reqs = {}
@@ -66,14 +101,10 @@ local function scan()
         end
     end
     -- where this vendor stands (fills gaps in the vendor list)
-    local map = C_Map.GetBestMapForUnit("player")
-    local pos = map and C_Map.GetPlayerMapPosition(map, "player")
-    if pos and pos.x then
+    if m.map then
         local key = vendor .. "|" .. zone
         if not saved.learnedVendors[key] then changed = true end
-        -- the vendor's own faction, as the game reports it (nil for neutral vendors)
-        saved.learnedVendors[key] = { map = map, x = pos.x * 100, y = pos.y * 100, v = 2,
-            f = ({ Alliance = "A", Horde = "H" })[UnitFactionGroup("npc") or ""] }
+        saved.learnedVendors[key] = { map = m.map, x = m.x, y = m.y, v = 2, f = m.faction }
     end
     if changed then
         -- re-read the decor this vendor sells, then redraw
