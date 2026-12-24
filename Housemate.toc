@@ -1,11 +1,11 @@
 ## Interface: 120107
-## Title: Housemate (dev)
-## Notes: Test build. /housemate or /hmate opens the window; /dadev the plain test window.
-## Version: 0.17.0-dev
+## Title: Housemate
+## Notes: Test build. /housemate or /hmate opens the window.
+## Version: 0.18.1-dev
 ## Author: Miriam
-## IconTexture: Interface\AddOns\DecorAppraisalDev\Media\housemate_64
+## IconTexture: Interface\AddOns\Housemate\Media\housemate_64
 ## AddonCompartmentFunc: Housemate_OnAddonCompartmentClick
-## SavedVariables: DecorAppraisalDB, Housemate_DevDB
+## SavedVariables: HousemateDB, Housemate_DevDB, DecorAppraisalDB
 ## OptionalDeps: TomTom
 
 Housemate_Data.lua

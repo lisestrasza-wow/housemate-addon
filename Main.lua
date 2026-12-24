@@ -276,8 +276,11 @@ loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, event, name)
     if name ~= addonName then return end
     self:UnregisterEvent("ADDON_LOADED")
-    DecorAppraisalDB = DecorAppraisalDB or {}
-    local saved = DecorAppraisalDB
+    -- until 0.17 the addon was DecorAppraisalDev and saved under DecorAppraisalDB:
+    -- take that over once (wishlist, characters, learned vendors)
+    if not HousemateDB and type(DecorAppraisalDB) == "table" then HousemateDB, DecorAppraisalDB = DecorAppraisalDB, nil end
+    HousemateDB = HousemateDB or {}
+    local saved = HousemateDB
     saved.wishlist = saved.wishlist or {}
     App.wishlist = saved.wishlist
     saved.window = saved.window or {}
@@ -360,16 +363,16 @@ if EventRegistry then
     end, addonName)
 end
 
-SLASH_DECORAPPRAISALDEV1 = "/dadev"
-SlashCmdList.DECORAPPRAISALDEV = function(msg)
+SLASH_HOUSEMATETEST1 = "/dadev"
+SlashCmdList.HOUSEMATETEST = function(msg)
     if not ns.Catalog.ready then print("|cff8fd0ffHousemate:|r still reading the catalog, try again in a moment.") end
     ns.TestWindow.Toggle(msg)
 end
 
-SLASH_DECORAPPRAISAL1 = "/housemate"
-SLASH_DECORAPPRAISAL2 = "/hmate"
-SLASH_DECORAPPRAISAL3 = "/dapp"
-SlashCmdList.DECORAPPRAISAL = function(msg)
+SLASH_HOUSEMATE1 = "/housemate"
+SLASH_HOUSEMATE2 = "/hmate"
+SLASH_HOUSEMATE3 = "/dapp"
+SlashCmdList.HOUSEMATE = function(msg)
     local cmd = (msg or ""):lower():match("^%s*(%S*)")
     -- /hmate bugs: the error log, ready for a GitHub issue
     if cmd == "bugs" then ns.Theme.Report("bug", ns.ErrorLog.Text()); return end

@@ -15,7 +15,7 @@ local TOP_H, TABS_H = 50, 38
 
 Browser.useModels = true
 local frame, search, panel, scrollBox, scrollBar, side, sideContent, charDrop, sortDrop
-local charBar, gridArea, countText, filterBar
+local gridArea, countText, filterBar
 local sortBy, status, query = "canGet", nil, ""
 local tagGroups, cols, tileW = {}, 5, 140
 local collapsed = { Expansion = true, Size = true, Theme = true, Style = true, Culture = true, profession = true, Source = false }
@@ -715,54 +715,6 @@ local function buildSide(counts)
 end
 
 ---------------------------------------------------------------------------
--- Reputation strip for one character
----------------------------------------------------------------------------
-local repBars = {}
-local function buildCharBar()
-    local key = ns.App.forKey
-    if key == "warband" then charBar:Hide(); return 0 end
-    local who
-    for _, c in ipairs(ns.App.Characters()) do if c.key == key then who = c end end
-    if not who then charBar:Hide(); return 0 end
-    local reps, canN = {}, 0
-    for _, entry in pairs(ns.Catalog.entries) do
-        if owned(entry.info) == 0 then
-            local res = ns.App.ResultFor(entry, who)
-            if res.verdict == "canGet" then canN = canN + 1 end
-            for _, r in ipairs(res.best and res.best.requirements or {}) do
-                if r.kind == "reputation" and r.status == "short" and r.factionID then
-                    local g = reps[r.factionID] or { id = r.factionID, name = r.text, have = r.have, need = 0, n = 0 }
-                    g.n = g.n + 1
-                    if (r.need or 0) > g.need then g.need = r.need end
-                    reps[r.factionID] = g
-                end
-            end
-        end
-    end
-    local list = {}
-    for _, g in pairs(reps) do list[#list + 1] = g end
-    table.sort(list, function(a, b) return a.n > b.n end)
-    charBar.name:SetText(who.name or "")
-    charBar.sub:SetText((who.faction or "") .. " · can get " .. T.Number(canN))
-    for i = 1, 3 do
-        local b = repBars[i]
-        local g = list[i]
-        if g then
-            local have, need = g.have or 0, g.need
-            b.label:SetText((g.name or "") .. " · " .. (ns.StandingName(g.id, have) or "") .. " » " .. (ns.StandingName(g.id, need) or ""))
-            b.count:SetText(g.n .. " decor")
-            local pr = need > 1 and math.max(0, (have - 1) / (need - 1)) or 0
-            b.bar:SetValue(pr); b.bar:SetStatusBarColor(T.RGB(T.ProgressColor(pr)))
-            b:Show()
-        else
-            b:Hide()
-        end
-    end
-    charBar:Show()
-    return 58
-end
-
----------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
 local SORTS = { { "canGet", "Can get now first" }, { "closest", "Closest to getting" }, { "name", "Name A–Z" }, { "expansion", "Expansion" }, { "best", "Best match" } }
@@ -777,17 +729,17 @@ end
 
 local function layout()
     local panelW = ns.ItemPanel.WIDTH
-    local barH = (charBar and charBar:IsShown()) and 58 or 0
+    local chipsH = 0
     if filterBar then
         filterBar:ClearAllPoints()
-        filterBar:SetPoint("TOPLEFT", gridArea, "TOPLEFT", 12, -(10 + barH)); filterBar:SetPoint("RIGHT", gridArea, "RIGHT", -12, 0)
-        if filterBar:IsShown() then barH = barH + filterBar:GetHeight() + 12 end
+        filterBar:SetPoint("TOPLEFT", gridArea, "TOPLEFT", 12, -10); filterBar:SetPoint("RIGHT", gridArea, "RIGHT", -12, 0)
+        if filterBar:IsShown() then chipsH = filterBar:GetHeight() + 12 end
     end
     local availW = frame:GetWidth() - SIDE_W - panelW - 24 - 20 - 16
     cols = math.max(2, math.floor((availW + GAP) / (MIN_TILE + GAP)))
     tileW = math.floor((availW - GAP * (cols - 1)) / cols)
     scrollBox:ClearAllPoints()
-    scrollBox:SetPoint("TOPLEFT", gridArea, "TOPLEFT", 12, -(12 + barH))
+    scrollBox:SetPoint("TOPLEFT", gridArea, "TOPLEFT", 12, -(12 + chipsH))
     scrollBox:SetPoint("BOTTOMLEFT", gridArea, "BOTTOMLEFT", 12, 22)
     scrollBox:SetWidth(availW)
 end
@@ -941,14 +893,14 @@ local function build()
         C_Timer.After(0.2, function() if mine == Browser.typing then Browser.Refresh() end end)
     end)
 
-    -- tabs (Wishlist and Blueprints arrive in the next stages)
+    -- tabs (Wishlist arrives in a later stage)
     local tabs = CreateFrame("Frame", nil, frame)
     tabs:SetPoint("TOPLEFT", top, "BOTTOMLEFT"); tabs:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT"); tabs:SetHeight(TABS_H)
     local tline = tabs:CreateTexture(nil, "ARTWORK"); tline:SetColorTexture(T.line[1], T.line[2], T.line[3], 1); tline:SetHeight(1)
     tline:SetPoint("BOTTOMLEFT"); tline:SetPoint("BOTTOMRIGHT")
     local x = 10
     Browser.tabs = {}
-    for _, name in ipairs({ "Catalog", "Vendors", "Reputation", "Wishlist", "Blueprints" }) do
+    for _, name in ipairs({ "Catalog", "Vendors", "Reputation", "Wishlist" }) do
         local t = CreateFrame("Button", nil, tabs)
         t:SetHeight(TABS_H)
         t.fs = t:CreateFontString(nil, "OVERLAY", "HousemateBody")
@@ -993,34 +945,6 @@ local function build()
     gridArea = CreateFrame("Frame", nil, frame)
     gridArea:SetPoint("TOPLEFT", tabs, "BOTTOMLEFT", SIDE_W, 0)
     gridArea:SetPoint("BOTTOMRIGHT", panel.frame, "BOTTOMLEFT", -6, -12)
-    charBar = CreateFrame("Frame", nil, gridArea)
-    T.Flat(charBar, { 0.086, 0.098, 0.118, 1 }, T.line, 8)
-    charBar:SetPoint("TOPLEFT", 12, -10); charBar:SetPoint("TOPRIGHT", -12, -10); charBar:SetHeight(48)
-    charBar.name = charBar:CreateFontString(nil, "OVERLAY", "HousemateBold")
-    charBar.name:SetPoint("TOPLEFT", 12, -9); charBar.name:SetTextColor(1, 1, 1)
-    charBar.sub = charBar:CreateFontString(nil, "OVERLAY", "HousemateSmall")
-    charBar.sub:SetPoint("TOPLEFT", charBar.name, "BOTTOMLEFT", 0, -3); charBar.sub:SetTextColor(T.RGB(T.muted))
-    for i = 1, 3 do
-        local b = CreateFrame("Frame", nil, charBar)
-        b:SetHeight(32)
-        b.label = b:CreateFontString(nil, "OVERLAY", "HousemateSmall"); b.label:SetPoint("TOPLEFT"); b.label:SetJustifyH("LEFT")
-        b.count = b:CreateFontString(nil, "OVERLAY", "HousemateMuted"); b.count:SetPoint("TOPRIGHT")
-        b.bar = CreateFrame("StatusBar", nil, b); b.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); b.bar:SetMinMaxValues(0, 1)
-        b.bar:SetHeight(5); b.bar:SetPoint("BOTTOMLEFT", 0, 6); b.bar:SetPoint("BOTTOMRIGHT", 0, 6)
-        b.bar:SetStatusBarColor(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3])
-        local bg = b.bar:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.15, 0.16, 0.19, 1)
-        repBars[i] = b
-    end
-    charBar:SetScript("OnSizeChanged", function(self, w)
-        local left, colW = 170, (w - 170 - 12 - 2 * 16) / 3
-        for i, b in ipairs(repBars) do
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", self, "TOPLEFT", left + (i - 1) * (colW + 16), -8)
-            b:SetWidth(colW)
-        end
-    end)
-    charBar:Hide()
-
     scrollBox = CreateFrame("Frame", nil, gridArea, "WowScrollBoxList")
     scrollBar = CreateFrame("EventFrame", nil, gridArea, "MinimalScrollBar")
     scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 6, 0)
@@ -1122,9 +1046,6 @@ function Browser.Refresh()
     end
     charDrop:SetLabel(charLabel())
     for _, s in ipairs(SORTS) do if s[1] == sortBy then sortDrop:SetLabel(s[2]) end end
-    local wasShown = charBar:IsShown()
-    buildCharBar()
-    if wasShown ~= charBar:IsShown() then layout() end
     local list, counts = results()
     buildSide(counts)
     local hadH = filterBar:IsShown() and filterBar:GetHeight() or 0

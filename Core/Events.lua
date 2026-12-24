@@ -1,4 +1,4 @@
--- Decor Appraisal: is a vendor's event on right now?
+-- Housemate: is a vendor's event on right now?
 -- Vendor notes ("Cataclysm Timewalking only", "Feast of Winter Veil only")
 -- are matched to Blizzard's own calendar holidays. Read-only calendar reads.
 --

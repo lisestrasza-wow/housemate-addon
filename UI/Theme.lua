@@ -182,7 +182,7 @@ end
 -- Rounded panel: our own sliced textures (Media/*.tga), tinted in code, so the
 -- corners stay crisp at any size. Keeps SetBackdropColor / SetBackdropBorderColor
 -- so the rest of the code can recolour it.
-local MEDIA = "Interface\\AddOns\\" .. (select(1, ...) or "DecorAppraisalDev") .. "\\Media\\"
+local MEDIA = "Interface\\AddOns\\" .. (select(1, ...) or "Housemate") .. "\\Media\\"
 Theme.MEDIA = MEDIA
 local function sliced(tex, file, margin)
     tex:SetTexture(MEDIA .. file)

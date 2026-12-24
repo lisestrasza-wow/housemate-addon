@@ -1,4 +1,4 @@
--- Decor Appraisal: character memory.
+-- Housemate: character memory.
 -- Pure logic. All game calls come in through `g` (see Core/Live.lua), so this
 -- runs offline in tests. It saves, per character, only the values a decor
 -- check can need, and answers "which of my characters has this?".

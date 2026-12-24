@@ -1,4 +1,4 @@
--- Decor Appraisal (dev build): plain test window to check verdicts in game.
+-- Housemate (dev build): plain test window to check verdicts in game.
 -- Not the real UI: plain text, so every value the data layer produces is
 -- visible and can be compared with Blizzard's catalog.
 
@@ -179,7 +179,7 @@ local function render(entry)
 end
 
 local function build()
-    frame = CreateFrame("Frame", "DecorAppraisalDevWindow", UIParent, "BasicFrameTemplateWithInset")
+    frame = CreateFrame("Frame", "HousemateTestWindow", UIParent, "BasicFrameTemplateWithInset")
     frame:SetSize(520, 600)
     frame:SetPoint("CENTER")
     frame:SetMovable(true)
@@ -188,9 +188,9 @@ local function build()
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:SetClampedToScreen(true)
-    local version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("DecorAppraisalDev", "Version")) or "?"
-    frame.TitleText:SetText("Decor Appraisal · test window · v" .. version)
-    tinsert(UISpecialFrames, "DecorAppraisalDevWindow") -- Escape closes it
+    local version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("Housemate", "Version")) or "?"
+    frame.TitleText:SetText("Housemate · test window · v" .. version)
+    tinsert(UISpecialFrames, "HousemateTestWindow") -- Escape closes it
 
     search = CreateFrame("EditBox", nil, frame, "SearchBoxTemplate")
     search:SetSize(300, 22)

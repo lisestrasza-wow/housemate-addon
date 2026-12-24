@@ -1,4 +1,4 @@
--- Decor Appraisal: the connection to the live game.
+-- Housemate: the connection to the live game.
 -- Read-only Blizzard API calls only: no protected functions, no automation,
 -- nothing that changes the game. Every call is wrapped so an error or a
 -- 12.x secret value becomes "can't check" instead of breaking anything.

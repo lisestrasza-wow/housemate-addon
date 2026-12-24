@@ -1,4 +1,4 @@
--- Decor Appraisal: Blizzard's housing catalog, read once per session.
+-- Housemate: Blizzard's housing catalog, read once per session.
 -- Read-only: a catalog searcher (the same one Blizzard's catalog uses), read
 -- in small batches so the game never stalls. Combat pauses the work.
 
