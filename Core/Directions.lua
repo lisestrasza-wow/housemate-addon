@@ -317,7 +317,7 @@ function Directions.Lines(steps)
     for i, st in ipairs(steps) do
         if st.done then
             -- done: a green check and the step dimmed, so what's left stands out
-            out[#out + 1] = check .. "|cff6f7783" .. i .. ".  " .. st.text .. "|r"
+            out[#out + 1] = check .. "|cff" .. ns.Theme.muted .. i .. ".  " .. st.text .. "|r"
         else
         local mark = ""
         if st.known == true then mark = "  " .. T.Color("good", "known")

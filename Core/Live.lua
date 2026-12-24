@@ -66,6 +66,9 @@ Live.g = {
     renown = function(id) return safe(C_MajorFactions.GetCurrentRenownLevel, id) end,
     -- bags + bank + warband bank (C_Item.GetItemCount's documented options)
     itemCount = function(id) return safe(C_Item.GetItemCount, id, true, false, true, true) end,
+    -- the same without the warband bank, which every character shares
+    itemCountOwn = function(id) return safe(C_Item.GetItemCount, id, true, false, true, false) end,
+    warbandMoney = function() return safe(C_Bank and C_Bank.FetchDepositedMoney, Enum.BankType and Enum.BankType.Account) end,
     questDone = function(id) return safe(C_QuestLog.IsQuestFlaggedCompleted, id) end,
     questDoneAccount = function(id) return safe(C_QuestLog.IsQuestFlaggedCompletedOnAccount, id) end,
     -- completed is GetAchievementInfo's 4th value (safe() only passes 3 back)

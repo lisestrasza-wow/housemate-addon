@@ -196,6 +196,30 @@ ns.Corrections.vendorClass = {
     ["Kelsey Steelspark"] = "ROGUE", ["Flamesmith Lanying"] = "SHAMAN", ["Gigi Gigavoid"] = "WARLOCK",
     ["Quartermaster Durnolf"] = "WARRIOR",
 }
+-- The expansion each decor currency came out with, for the Currency filter. One
+-- that isn't here (Community Coupons, Timewarped Badge, Honor, holiday tokens)
+-- goes under Miscellaneous. Source: Blizzard's CurrencyTypes, CurrencyCategory
+-- and ItemSparse tables, read 24 Dec 2026.
+ns.Corrections.costExpansion = {
+    currency = {
+        [823] = "Warlords of Draenor", [824] = "Warlords of Draenor", -- Apexis Crystal, Garrison Resources
+        [1155] = "Legion", [1220] = "Legion", [1508] = "Legion", -- Ancient Mana, Order Resources, Veiled Argunite
+        [1560] = "Battle for Azeroth", [1710] = "Battle for Azeroth", [1803] = "Battle for Azeroth", -- War Resources, Seafarer's Dubloon, Echoes of Ny'alotha
+        [1767] = "Shadowlands", [1813] = "Shadowlands", -- Stygia, Reservoir Anima
+        [2003] = "Dragonflight", [2118] = "Dragonflight", [2657] = "Dragonflight", -- Dragon Isles Supplies, Elemental Overflow, Mysterious Fragment
+        [2803] = "The War Within", [2815] = "The War Within", [3056] = "The War Within", -- Undercoin, Resonance Crystals, Kej
+        [3316] = "Midnight", [3373] = "Midnight", [3377] = "Midnight", [3379] = "Midnight", -- Voidlight Marl, Angler Pearls, Unalloyed Abundance, Brimming Arcana
+        [3392] = "Midnight", [3405] = "Midnight", [3448] = "Midnight", -- Remnant of Anguish, Field Accolade, Corrosive Coin
+    },
+    item = {
+        [113681] = "Warlords of Draenor", [119293] = "Warlords of Draenor", -- Iron Horde Scraps, Secret of Draenor Enchanting
+        [166846] = "Battle for Azeroth", [166970] = "Battle for Azeroth", [168327] = "Battle for Azeroth", -- Spare Parts, Energy Cell, Chain Ignitercoil
+        [168832] = "Battle for Azeroth", [169610] = "Battle for Azeroth", -- Galvanic Oscillator, S.P.A.R.E. Crate
+        [207026] = "Dragonflight", -- Dreamsurge Coalescence
+        [225557] = "The War Within", [227673] = "The War Within", -- Sizzling Cinderpollen, "Gold" Fish
+        [274481] = "Midnight", -- Keepsake Corruption
+    },
+}
 -- Vendors the catalog lists under a quest name -> the city they stand in.
 ns.Corrections.vendorZone = { ["Captain Donald Adams"] = "Orgrimmar" } -- catalog says "Rescue Koltira"
 function ns.ClassName(class) return class and ((LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class]) or class) end

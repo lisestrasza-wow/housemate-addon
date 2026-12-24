@@ -2,7 +2,7 @@
 -- large 3D preview → name with placement cost on the right → size · expansion
 -- → 1 or 2 answer chips → how to get it → one extra section only when it helps
 -- (best character, closest character, reputation by character, quest done on,
--- materials) → Wishlist, Track.
+-- materials) → Save for Later, Track.
 
 local _, ns = ...
 local T = ns.Theme
@@ -26,7 +26,7 @@ function ItemPanel.Badge(res, kinds)
     for _, r in ipairs(res.listedConditions or {}) do
         if r.status == "short" then return "restrict", r.kind == "quest" and "Quest" or (T.REQ[r.kind] or r.kind) end
     end
-    if res.verdict == "canGet" then return "good", "Can get now" end
+    if res.verdict == "canGet" then return "good", "Can Get Now" end
     if res.verdict == "short" and e then
         for _, r in ipairs(e.requirements) do
             if r.status == "short" then
@@ -45,8 +45,8 @@ function ItemPanel.Badge(res, kinds)
         if c1 then
             local p = (c1.have and c1.have > 0 and c1.need and c1.need > 0) and math.min(c1.have / c1.need, 1) or nil
             if shortCosts > 1 then return "warn", "Short", p end
-            if c1.part.type == "money" then return "warn", "Need " .. T.Gold(c1.need - c1.have), p end
-            return "warn", "Need " .. T.Number(c1.need - c1.have), p
+            if c1.part.type == "money" then return "warn", "Need " .. T.Gold(c1.need - c1.have) .. " more", p end
+            return "warn", strtrim("Need " .. T.Number(c1.need - c1.have) .. " more " .. T.CostName(c1)), p
         end
         return "warn", "Short"
     end
@@ -54,30 +54,33 @@ function ItemPanel.Badge(res, kinds)
     return "other", kinds or ""
 end
 
--- Long form for the details chips.
+-- When a chip is too long for the panel it drops the name, which is in full just below.
+local NEEDS = { quest = "Needs Quest", achievement = "Needs Achievement", reputation = "Needs Reputation", renown = "Needs Renown",
+    covenant = "Needs Covenant", endeavor = "Needs Endeavor", after = "Needs Treasure" }
+-- Long form for the details chips: color, text, true when it's about alts, and the short text.
 local function longShort(res)
     local e = res and res.best
     if not e then return nil end
     for _, r in ipairs(res.listedConditions or {}) do
-        if r.status == "short" then return "restrict", (r.kind == "quest" and "Needs quest: " or "Needs ") .. (r.text or "") end
+        if r.status == "short" then return "restrict", (r.kind == "quest" and "Needs quest: " or "Needs ") .. (r.text or ""), nil, NEEDS[r.kind] end
     end
     for _, r in ipairs(e.requirements) do
         if r.status == "short" then
             -- the faction and standing are in the line below; an alt may have it
             if r.kind == "reputation" and r.charSpecific then return "warn", T.ICON.warn .. " " .. T.CHECK_ALTS, true end
-            if r.kind == "reputation" then return "restrict", "Needs " .. (r.text or "") .. ": " .. (r.standingText or "") end
+            if r.kind == "reputation" then return "restrict", "Needs " .. (r.text or "") .. ": " .. (r.standingText or ""), nil, NEEDS.reputation end
             if r.kind == "race" then return "restrict", "Sold to " .. (r.text or "") .. " characters only" end
-            if r.onlyFor then return "restrict", r.onlyFor .. " quest: " .. (r.text or "") end
-            if r.kind == "quest" then return "restrict", "Needs quest: " .. (r.text or "") end
-            if r.kind == "achievement" then return "restrict", "Needs achievement: " .. (r.text or "") end
+            if r.onlyFor then return "restrict", r.onlyFor .. " quest: " .. (r.text or ""), nil, r.onlyFor .. " Quest" end
+            if r.kind == "quest" then return "restrict", "Needs quest: " .. (r.text or ""), nil, NEEDS.quest end
+            if r.kind == "achievement" then return "restrict", "Needs achievement: " .. (r.text or ""), nil, NEEDS.achievement end
             if r.kind == "endeavor" then
                 local cur = ns.Endeavor and ns.Endeavor.Current()
                 if cur and cur.id == r.endeavorID and r.milestone then return "restrict", "Unlocks at Milestone " .. r.milestone end
-                return "restrict", "Needs endeavor: " .. (r.text or "")
+                return "restrict", "Needs endeavor: " .. (r.text or ""), nil, NEEDS.endeavor
             end
             if r.kind == "class" then return "restrict", (r.text or "") .. " only" end
-            if r.kind == "renown" or r.kind == "covenant" then return "restrict", "Needs " .. (r.text or "renown") .. (r.standingText and (": " .. r.standingText) or "") end
-            if r.kind == "after" then return "restrict", r.after == "treasure" and "Needs treasure: " .. (r.text or "") or (T.AFTER[r.after] .. " only") end
+            if r.kind == "renown" or r.kind == "covenant" then return "restrict", "Needs " .. (r.text or "renown") .. (r.standingText and (": " .. r.standingText) or ""), nil, NEEDS[r.kind] end
+            if r.kind == "after" then return "restrict", r.after == "treasure" and "Needs treasure: " .. (r.text or "") or (T.AFTER[r.after] .. " only"), nil, r.after == "treasure" and NEEDS.after or nil end
         end
     end
     for _, c in ipairs(e.costs) do
@@ -184,22 +187,22 @@ local function rule(self)
     gap(self, 12)
 end
 
-local function label(self, str, suffix) text(self, str:upper() .. (suffix and (" · " .. suffix) or ""), "HousemateTag", 0, T.label); gap(self, 2) end
+local function label(self, str, suffix) text(self, str .. (suffix and (" · " .. suffix) or ""), "HousemateBold", 0, T.label); gap(self, 2) end
 
 local CHIP_COL = {
     good = { 0.09, 0.21, 0.15 }, warn = { 0.23, 0.18, 0.09 }, restrict = { 0.23, 0.11, 0.11 }, neutral = { 0.13, 0.15, 0.18 },
     other = { 0.086, 0.165, 0.239 },
 }
--- A row of chips: { {kind, text, atlas}, ... }
+-- A row of chips: { {kind, text, atlas, status key, shorter text}, ... }
 local function chips(self, list)
     if #list == 0 then return end
-    local x, rowH = 0, 26
+    local x, rowH = 0, 26 -- a row is as high as its highest chip
     for _, c in ipairs(list) do
         local chip = acquire(self, "chip", function()
             local f = CreateFrame("Frame", nil, self.content)
             T.Flat(f)
             f.icon = f:CreateTexture(nil, "OVERLAY"); f.icon:SetSize(14, 14); f.icon:SetPoint("LEFT", 7, 0)
-            f.fs = f:CreateFontString(nil, "OVERLAY", "HousemateTag")
+            f.fs = f:CreateFontString(nil, "OVERLAY", "HousemateTag"); f.fs:SetJustifyH("LEFT"); f.fs:SetWordWrap(true)
             return f
         end)
         local srcKind = type(c[1]) == "string" and c[1]:match("^tag:(.+)$")
@@ -228,9 +231,18 @@ local function chips(self, list)
             chip.icon:Hide()
         end
         chip.fs:SetPoint("LEFT", 8 + iconW, 0)
-        local w = math.min(chip.fs:GetStringWidth() + 18 + iconW, WIDTH)
-        if x > 0 and x + w > WIDTH then x = 0; self.cursor = self.cursor + rowH + 6 end
-        chip:SetSize(w, rowH)
+        chip.fs:SetWidth(0)
+        local room = WIDTH - 18 - iconW
+        if c[5] and chip.fs:GetUnboundedStringWidth() > room then chip.fs:SetText(c[5]) end
+        local w, h = chip.fs:GetUnboundedStringWidth(), 26
+        if w > room then -- still too long: more lines
+            chip.fs:SetWidth(room); w = room
+            h = math.max(26, math.ceil(chip.fs:GetStringHeight()) + 12)
+        end
+        w = w + 18 + iconW
+        if x > 0 and x + w > WIDTH then x = 0; self.cursor = self.cursor + rowH + 6; rowH = 26 end
+        rowH = math.max(rowH, h)
+        chip:SetSize(w, h)
         chip:SetPoint("TOPLEFT", self.content, "TOPLEFT", x, -self.cursor)
         x = x + w + 6
     end
@@ -378,7 +390,7 @@ local function howToGet(self, res, isOwned, first, who)
     -- an achievement listed as its own way to get it isn't repeated at the vendors
     local source = {}
     for _, e in ipairs(res.offers or {}) do if (e.offer.kind == "achievement" or e.offer.kind == "treasure") and e.offer.name then source[e.offer.name] = true end end
-    if first then label(self, "2. Then buy it") end
+    if first then label(self, "2. Then Buy It") end
     for gi, g in ipairs(groups) do
         local e = g[1]
         local o = e.offer
@@ -482,7 +494,7 @@ function ItemPanel:QuestStart(res, sx, first)
     faction = q.otherFaction or faction
     local st = q.next
     rule(self)
-    label(self, first and (first.during and "1. Accept the quest" or "1. Do the quest first") or "How to start the quest", q.otherFaction)
+    label(self, first and (first.during and "1. Accept the Quest" or "1. Do the Quest First") or "How to Start the Quest", q.otherFaction)
     local need = ns.QuestStart.Title(q.quest.id) or (first and first.text) or ""
     if first then text(self, icon(T.ATLAS.lock) .. "Quest: " .. need, "HousemateBody", 0, "restrict")
     elseif q.next == q.quest then text(self, need, "HousemateBody") end
@@ -511,7 +523,7 @@ function ItemPanel:QuestStart(res, sx, first)
     if st.how then return nil, true end
     if steps and #steps > 0 then
         for _, line in ipairs(ns.Directions.Lines(steps)) do text(self, line, "HousemateBody") end
-        self.pinLoc, self.pinLabel = spot, "Pin quest"
+        self.pinLoc, self.pinLabel = spot, "Pin Quest"
         return { steps = steps, spot = spot }, true
     end
     return nil, true
@@ -529,7 +541,7 @@ function ItemPanel:AchievementStart(res, sx)
                 a = a and a[faction]
                 if a then
                     rule(self)
-                    label(self, "How to start the achievement")
+                    label(self, "How to Start the Achievement")
                     local done = c.snap and c.snap.questDone and c.snap.questDone(a.quest)
                     local on = c.isMe and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(a.quest)
                     if done or on then
@@ -542,7 +554,7 @@ function ItemPanel:AchievementStart(res, sx)
                     text(self, "Get it from " .. a.giver .. (zone ~= "" and (", " .. zone) or ""), "HousemateBody")
                     local steps, spot = ns.Directions.Steps({ map = a.map, x = a.x, y = a.y }, zone, a.giver, faction)
                     for _, line in ipairs(ns.Directions.Lines(steps)) do text(self, line, "HousemateBody") end
-                    self.pinLoc, self.pinLabel = spot, "Pin quest"
+                    self.pinLoc, self.pinLabel = spot, "Pin Quest"
                     return { steps = steps, spot = spot }, true
                 end
             end
@@ -620,7 +632,7 @@ local function crafting(self, entry)
         local lines, spot = ItemPanel.LearnFrom(rec.learn, rec.prof)
         for _, l in ipairs(lines) do text(self, l, "HousemateSmall", 0, T.muted) end
         -- nowhere else to go: the pin button leads to the recipe vendor
-        if spot and not self.pinLoc and owned(entry.info) == 0 then self.pinLoc, self.pinLabel, self.pinName = spot.loc, "Pin recipe", spot.name end
+        if spot and not self.pinLoc and owned(entry.info) == 0 then self.pinLoc, self.pinLabel, self.pinName = spot.loc, "Pin Recipe", spot.name end
     end
     if #mats == 0 then return end
     rule(self)
@@ -714,10 +726,10 @@ function ItemPanel:Render()
         local v = res.verdict
         local who = sx.char.name or ""
         if v == "canGet" then
-            list[#list + 1] = { "good", "Can get now · " .. who, nil, "canNow" }
+            list[#list + 1] = { "good", "Can Get Now · " .. who, nil, "canNow" }
         elseif v == "otherFaction" then
             list[#list + 1] = { "restrict", res.best.offer.faction .. " only", T.ATLAS[res.best.offer.faction] }
-            if #altCan > 0 then list[#list + 1] = { "good", "Can get now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best" end
+            if #altCan > 0 then list[#list + 1] = { "good", "Can Get Now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best" end
         elseif v == "eventOnly" then
             list[#list + 1] = { "neutral", "Only during " .. res.best.event.label, T.ATLAS.clock }
             local covered = true
@@ -725,10 +737,10 @@ function ItemPanel:Render()
             if covered and #res.best.costs > 0 then list[#list + 1] = { "good", "Price covered" } end
             extra = "event"
         elseif v == "short" then
-            local k, t, alts = longShort(res)
+            local k, t, alts, brief = longShort(res)
             chipSays = alts == true
-            list[#list + 1] = { k, t, nil, not alts and (k == "warn" and "close" or "cantYet") or nil }
-            if #altCan > 0 then list[#list + 1] = { "good", "Can get now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best"
+            list[#list + 1] = { k, t, nil, not alts and (k == "warn" and "close" or "cantYet") or nil, brief }
+            if #altCan > 0 then list[#list + 1] = { "good", "Can Get Now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best"
             else extra = "closest" end
         elseif v == "shop" then
             local k = (res.best and res.best.offer.kind) or "shop"
@@ -825,7 +837,7 @@ function ItemPanel:Render()
         end
         if to then
             self.pinName = to.name
-            self.pinLoc, self.pinLabel = to.spot, to.name and "Pin vendor" or "Pin entrance"
+            self.pinLoc, self.pinLabel = to.spot, to.name and "Pin Vendor" or "Pin Entrance"
             if not to.faction then self.vendorLoc = to.spot end
             rule(self)
             -- name the character only when we're sure it can get it now
@@ -844,14 +856,14 @@ function ItemPanel:Render()
             if r.kind == "quest" and r.ids then questReq = r end
         end
         if extra == "best" then
-            rule(self); label(self, "Best character")
+            rule(self); label(self, "Best Character")
             for i, x in ipairs(altCan) do
                 if i > 4 then break end
                 text(self, icon(T.ATLAS.owned) .. charName(x), "HousemateBody", 0, nil, amountText(keyCost(x.res)))
             end
         elseif shortReq and shortReq.kind == "reputation" and shortReq.factionID then
             local shared = ns.Live.api.isAccountWideRep(shortReq.factionID) == true
-            rule(self); label(self, shared and "Reputation" or "Reputation by character")
+            rule(self); label(self, shared and "Reputation" or "Reputation by Character")
             for i, x in ipairs(w) do
                 if shared and i > 1 then break end
                 local st = x.char.snap and x.char.snap.reaction and x.char.snap.reaction(shortReq.factionID)
@@ -859,7 +871,7 @@ function ItemPanel:Render()
             end
         elseif questReq then
             -- who finished the quest: the decor is unlocked for them
-            rule(self); label(self, "Quest done on")
+            rule(self); label(self, "Quest Done On")
             local any = false
             for _, x in ipairs(w) do
                 local done = false
@@ -877,7 +889,7 @@ function ItemPanel:Render()
                 end
                 table.sort(rows, function(a, b) return a.have > b.have end)
                 if #rows > 0 then
-                    rule(self); label(self, "Closest character")
+                    rule(self); label(self, "Closest Character")
                     for i = 1, math.min(3, #rows) do text(self, charName(rows[i].x), "HousemateBody", 0, nil, amountText(rows[i].c)) end
                 end
             end
@@ -916,8 +928,13 @@ function ItemPanel:Actions(entry)
     local x = 0
     local function add(key, label, primary, width, onClick)
         local b = self.buttons[key]
-        if not b then b = T.Button(self.content, label, width, primary); self.buttons[key] = b end
-        b:SetLabel(label)
+        if not b then
+            b = ns.theme:CreateButton(self.content, { text = label, width = width, height = 28 })
+            b.label:SetFont(STANDARD_TEXT_FONT, 12, "")
+            self.buttons[key] = b
+        end
+        b:SetText(label)
+        b:SetKind(primary and "primary" or "secondary") -- the only solid button in the Catalog
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", self.content, "TOPLEFT", x, -self.cursor)
         b:SetScript("OnClick", onClick)
@@ -925,8 +942,13 @@ function ItemPanel:Actions(entry)
         x = x + width + 8
     end
     for _, b in pairs(self.buttons) do b:Hide() end
-    local saved = ns.App.wishlist and ns.App.wishlist[id]
-    add("wish", saved and "On wishlist" or "Add to wishlist", not saved, 130, function() ns.App.ToggleWishlist(id); self:Render() end)
+    -- only decor you don't have yet; collected decor stays on the list until you remove it
+    -- the violet button is the best next step: go there when you can get it now, else save it
+    local have = owned(entry.info) > 0
+    local go = not have and self.pinLoc ~= nil and ns.App.Bucket(entry) == "canNow"
+    local saved = ns.App.later and ns.App.later[id]
+    if saved then add("later", "Remove from Saved", false, 136, function() ns.App.ToggleLater(id) end)
+    elseif not have then add("later", "Save for Later", not go, 136, function() ns.App.ToggleLater(id) end) end
     local CT = C_ContentTracking
     if CT and Enum.ContentTrackingType and CT.IsTrackable(Enum.ContentTrackingType.Decor, id) then
         local tracking = CT.IsTracking(Enum.ContentTrackingType.Decor, id)
@@ -949,27 +971,17 @@ function ItemPanel:Actions(entry)
     end
     if self.pinLoc then
         local loc, name = self.pinLoc, self.pinName
-        add("pin", self.pinLabel, false, 104, function() ns.Directions.Track(loc, name) end)
+        add("pin", self.pinLabel, go, 104, function() ns.Directions.Track(loc, name) end)
     end
     self.cursor = self.cursor + 30
     -- something looks wrong? one click gives a report to paste on GitHub
     local link = acquire(self, "report", function()
-        local b = CreateFrame("Button", nil, self.content)
-        b:SetHeight(20)
-        b.fs = b:CreateFontString(nil, "OVERLAY", "HousemateBody"); b.fs:SetPoint("LEFT")
-        b.fs:SetText("Report a problem")
-        b:SetWidth(b.fs:GetStringWidth() + 4)
-        -- underlined and in the link color
-        b.line = b:CreateTexture(nil, "OVERLAY"); b.line:SetHeight(1)
-        b.line:SetPoint("TOPLEFT", b.fs, "BOTTOMLEFT", 0, -1); b.line:SetPoint("TOPRIGHT", b.fs, "BOTTOMRIGHT", 0, -1)
-        local function paint(hex) b.fs:SetTextColor(T.RGB(hex)); b.line:SetColorTexture(T.RGB(hex)) end
-        b.paint = paint
-        b:SetScript("OnEnter", function() paint(T.text) end)
-        b:SetScript("OnLeave", function() paint(T.LINK) end)
+        local b = ns.theme:CreateButton(self.content, { kind = "text", text = "Report a Problem", height = 22 })
+        b.label:SetFont(STANDARD_TEXT_FONT, 13, "")
+        b:SetWidth(math.ceil(b.label:GetUnboundedStringWidth()) + 12)
         return b
     end)
-    link.paint(T.LINK)
-    link:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -(self.cursor + 22))
+    link:SetPoint("TOPLEFT", self.content, "TOPLEFT", -6, -(self.cursor + 22)) -- the label starts at the edge
     local entry = self.entry
     link:SetScript("OnClick", function() T.Report("item", ns.ErrorLog.ItemReport(entry), entry.info.name) end)
     self.cursor = self.cursor + 48

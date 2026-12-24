@@ -16,20 +16,28 @@ App.fixes = ns.Fixes.New({
     vendors = ns.Vendors,
 })
 
--- Wishlist: saved for the whole account.
-function App.ToggleWishlist(recordID)
-    local w = App.wishlist
-    if not w then return end
-    if w[recordID] then w[recordID] = nil else w[recordID] = time() end
-    if ns.Browser then ns.Browser.Refresh() end
+-- Saved for Later: decor to get soon, for the whole account. { [recordID] = when }
+-- Collected decor stays on the list until the player removes it.
+-- (Under "wishlist" in the saved data, its name until 0.21, so nobody loses a list.)
+function App.ToggleLater(recordID)
+    local list = App.later
+    if not list then return end
+    if list[recordID] then list[recordID] = nil else list[recordID] = time() end
+    if ns.Browser then ns.Browser.LaterChanged() end
 end
--- Add many at once (one redraw, not one per item).
-function App.AddToWishlist(ids)
-    local w = App.wishlist
-    if not w then return end
+-- Add or remove many at once (one redraw, not one per item).
+function App.AddToLater(ids)
+    local list = App.later
+    if not list then return end
     local now = time()
-    for _, id in ipairs(ids) do if not w[id] then w[id] = now end end
-    if ns.Browser then ns.Browser.Refresh() end
+    for _, id in ipairs(ids) do list[id] = list[id] or now end
+    if ns.Browser then ns.Browser.LaterChanged() end
+end
+function App.RemoveFromLater(ids)
+    local list = App.later
+    if not list then return end
+    for _, id in ipairs(ids) do list[id] = nil end
+    if ns.Browser then ns.Browser.LaterChanged() end
 end
 
 -- Event-only vendors: only count as "now" while Blizzard's calendar says the event is on.
@@ -176,6 +184,23 @@ function App.Characters()
     return active.chars or {}
 end
 
+-- How much you have of a "currency", an "item" or "money": the character picked at
+-- the top, or everyone together (then also who has what). nil when it was never saved.
+function App.Held(kind, id)
+    if not App.characters then return nil end
+    local chars = App.Characters()
+    if App.forKey ~= "warband" then
+        for _, c in ipairs(chars) do
+            if c.key == App.forKey then
+                if kind == "currency" then return c.snap.currency(id) end
+                if kind == "item" then return c.snap.itemCount(id) end
+                return c.snap.money
+            end
+        end
+    end
+    return App.characters:Total(kind, id, chars)
+end
+
 function App.Result(entry)
     if not (entry and App.lookups and App.characters) then return nil end
     local r = active.me[entry.recordID]
@@ -282,7 +307,7 @@ loader:SetScript("OnEvent", function(self, event, name)
     HousemateDB = HousemateDB or {}
     local saved = HousemateDB
     saved.wishlist = saved.wishlist or {}
-    App.wishlist = saved.wishlist
+    App.later = saved.wishlist
     saved.window = saved.window or {}
     App.window = saved.window
     App.forKey = saved.forKey or "warband"

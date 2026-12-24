@@ -17,8 +17,15 @@ Browser.useModels = true
 local frame, search, panel, scrollBox, scrollBar, side, sideContent, charDrop, sortDrop
 local gridArea, countText, filterBar
 local sortBy, status, query = "canGet", nil, ""
+-- Catalog and Saved for Later are the same view. Each keeps its own filters and picked item.
+local views = { Catalog = {}, Later = { filters = {} } }
+local viewKey = "Catalog"
+local laterBar -- the buttons above the Saved for Later tiles
+local picking  -- { [recordID] = true } while the player picks several to remove
+local asking   -- recordIDs waiting for "Remove 3 items?"
 local tagGroups, cols, tileW = {}, 5, 140
-local collapsed = { Expansion = true, Size = true, Theme = true, Style = true, Culture = true, profession = true, Source = false }
+-- Only Status starts open.
+local collapsed = { Currency = true, Faction = true, Expansion = true, Size = true, Theme = true, Style = true, Culture = true, profession = true, Source = true }
 
 ---------------------------------------------------------------------------
 -- Per-item facts
@@ -56,11 +63,14 @@ end
 local function facts(entry)
     local f = entry.facts
     if not f then
-        f = { kinds = {}, tags = {}, profs = {}, needs = {}, name = (entry.info.name or ""):lower(), sources = {} }
+        f = { kinds = {}, tags = {}, profs = {}, needs = {}, cost = {}, name = (entry.info.name or ""):lower(), sources = {} }
         for _, o in ipairs(entry.fixed.offers or {}) do
             if o.kind ~= "note" then
                 f.kinds[o.kind] = true
                 if o.kind == "profession" then f.profs[professionOf(o)] = true end
+                for _, p in ipairs(o.cost or {}) do
+                    if p.id and (p.type == "currency" or p.type == "item") then f.cost[p.type .. ":" .. p.id] = true end
+                end
                 if o.availability and ns.Events.Requirement(o.availability) then f.event = true end
                 if o.name then f.sources[#f.sources + 1] = o.name:lower() end
                 for _, z in ipairs(o.zones or {}) do f.sources[#f.sources + 1] = z:lower() end
@@ -83,7 +93,7 @@ local function facts(entry)
         end
         local prof = ns.Database.Profession(entry.recordID)
         if prof and f.kinds.profession and not next(f.profs) then f.profs[prof] = true end
-        f.gold = goldOnly(entry)
+        f.cost.gold = goldOnly(entry) or nil
         local hasExp = false
         for id in pairs(entry.info.dataTagsByID or {}) do
             id = tonumber(id) or id
@@ -177,18 +187,22 @@ local function activeTagGroups()
     for _, g in ipairs(tagGroups) do
         if groupActive(g.groupName) then list[#list + 1] = Browser.filters[g.groupName] end
     end
-    return list, groupActive("source"), groupActive("prof"), groupActive("size"), groupActive("side"), groupActive("gold")
+    return list, groupActive("source"), groupActive("prof"), groupActive("size"), groupActive("side"), groupActive("cost")
 end
 
 -- Returns true when the entry passes everything but Source, and true when it passes Source too.
-local function passesFilters(entry, groups, bySource, byProf, bySize, bySide, byGold)
+local function passesFilters(entry, groups, bySource, byProf, bySize, bySide, byCost)
     local f = facts(entry)
     if query ~= "" then
         local hit = f.name:find(query, 1, true)
         if not hit then for _, s in ipairs(f.sources) do if s:find(query, 1, true) then hit = true; break end end end
         if not hit then return false end
     end
-    if byGold and not f.gold then return false end
+    if byCost then -- any of the picked currencies
+        local any = false
+        for k in pairs(Browser.filters.cost) do if f.cost[k] then any = true; break end end
+        if not any then return false end
+    end
     if bySide and not Browser.filters.side[f.side] then return false end
     if bySize and not Browser.filters.size[entry.info.size] then return false end
     for _, picked in ipairs(groups) do
@@ -252,10 +266,14 @@ end
 -- Source counts use the Status pick, so every number matches what you'd see.
 local function results()
     local counts = { collected = 0, canNow = 0, close = 0, cantYet = 0, others = 0, all = 0, source = {}, prof = {} }
-    local groups, bySource, byProf, bySize, bySide, byGold = activeTagGroups()
+    local groups, bySource, byProf, bySize, bySide, byCost = activeTagGroups()
     local ranks, byRank = {}, {}
+    local only = viewKey == "Later" and ns.App.later
     for _, entry in ipairs(nameOrder()) do
-        local pass, passSource = passesFilters(entry, groups, bySource, byProf, bySize, bySide, byGold)
+        local pass, passSource
+        if not only or only[entry.recordID] then
+            pass, passSource = passesFilters(entry, groups, bySource, byProf, bySize, bySide, byCost)
+        end
         if pass then
             local b = bucket(entry)
             local wanted = not status or status == b
@@ -374,7 +392,33 @@ local function setupTile(tile)
     end
     -- faction-only decor: the faction icon, top-right
     tile.faction = tile:CreateTexture(nil, "OVERLAY"); tile.faction:SetSize(22, 22); tile.faction:SetPoint("TOPRIGHT", -8, -8)
-    tile:SetScript("OnClick", function(self) if self.entry then Browser.Select(self.entry) end end)
+    -- Save for Later, top-left
+    tile.later = T.LaterMark(tile); tile.later:SetPoint("TOPLEFT", 8, -8)
+    local function laterTip(self)
+        if T.PopupOpen() then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.picking and (self.on and "Deselect" or "Select") or self.on and "Remove from Saved for Later" or "Save for Later", 1, 1, 1)
+        GameTooltip:Show()
+    end
+    tile.later:SetScript("OnEnter", function(self)
+        self.over = true; self:Paint()
+        tile:GetScript("OnEnter")(tile)
+        laterTip(self)
+    end)
+    tile.later:SetScript("OnLeave", function(self)
+        self.over = false; self:Paint()
+        tile:GetScript("OnLeave")(tile)
+    end)
+    tile.later:SetScript("OnClick", function(self)
+        if not tile.entry then return end
+        if picking then Browser.Pick(tile.entry) else ns.App.ToggleLater(tile.entry.recordID) end
+        if self:IsShown() and self.over then laterTip(self) end
+    end)
+    tile:SetScript("OnClick", function(self)
+        if not self.entry then return end
+        if picking then Browser.Pick(self.entry) end
+        Browser.Select(self.entry)
+    end)
     tile:SetScript("OnEnter", function(self)
         if not (panel and panel.entry == self.entry) then T.Ring(self, T.hover) end
         if not self.entry or T.PopupOpen() then return end
@@ -389,6 +433,14 @@ local function setupTile(tile)
         local c = sel and T.accentRGB or TILE_BORDER
         T.Ring(self, c)
     end)
+end
+
+-- The bookmark: decor you don't have yet, and collected decor that's still on the list.
+local function markLater(tile)
+    local id = tile.entry.recordID
+    local saved = ns.App.later and ns.App.later[id]
+    if picking then tile.later:Set(picking[id], true) else tile.later:Set(saved, false) end
+    tile.later:SetShown(picking ~= nil or saved ~= nil or owned(tile.entry.info) == 0)
 end
 
 local function fillTile(tile, entry)
@@ -445,6 +497,7 @@ local function fillTile(tile, entry)
         elseif detail and detail ~= "" then tip = tip .. ": " .. detail end
     end
     tile.tip = tip
+    markLater(tile)
     local sel = panel and panel.entry == entry
     local c = sel and T.accentRGB or TILE_BORDER
     T.Ring(tile, c)
@@ -476,90 +529,27 @@ local SOURCES = {
     { "drop", "Drop" }, { "treasure", "Treasure" }, { "promotion", "Promotion" }, { "shop", "Shop" }, { "event", "Event" },
 }
 -- Which side can get it. An Alliance and a Horde seller together make "Both".
-local SIDES = { { "Alliance", "Alliance only" }, { "Horde", "Horde only" }, { "both", "Both factions" } }
-local GOLD = "Gold Only"
+local SIDES = { { "Alliance", "Alliance Only" }, { "Horde", "Horde Only" }, { "both", "Both Factions" } }
+-- Newest first, like Blizzard's currency list. Miscellaneous: not from one expansion.
+local MISC = "Miscellaneous"
+local COST_GROUPS = { MISC, "Midnight", "The War Within", "Dragonflight", "Shadowlands", "Battle for Azeroth", "Legion",
+    "Warlords of Draenor", "Mists of Pandaria", "Cataclysm", "Wrath of the Lich King", "Burning Crusade", "Classic" }
+local costOpen = {} -- [group] = true while unfolded
+
+-- "currency:1220" or "item:274481" -> kind, ID, name, icon
+local function costInfo(key)
+    local kind, id = key:match("^(%a+):(%d+)$")
+    id = tonumber(id)
+    if kind == "currency" then
+        local c = ns.Live.g.currency(id)
+        return kind, id, c and c.name or "", c and c.iconFileID
+    end
+    return kind, id, T.ItemName(id) or "...", C_Item.GetItemIconByID(id)
+end
 local STATUS = {}
 for _, k in ipairs(T.STATUS_ORDER) do STATUS[#STATUS + 1] = { k, T.STATUS[k].label, T.STATUS[k].color } end
 
-local rowPool, rowUsed, sideY = {}, 0, 0
-local function sideRow(kind)
-    rowUsed = rowUsed + 1
-    local r = rowPool[rowUsed]
-    if not r then
-        r = CreateFrame("Button", nil, sideContent)
-        r:SetHeight(28)
-        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints()
-        r.bar = r:CreateTexture(nil, "ARTWORK"); r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(2)
-        T.Solid(r.bar, "activeLine")
-        r.dot = r:CreateTexture(nil, "OVERLAY"); r.dot:SetSize(10, 10)
-        r.label = r:CreateFontString(nil, "OVERLAY", "HousemateBody")
-        r.label:SetJustifyH("LEFT")
-        r.count = r:CreateFontString(nil, "OVERLAY", "HousemateMuted")
-        r.count:SetPoint("RIGHT", -6, 0)
-        r:SetScript("OnEnter", function(self) if not self.on then self.bg:SetColorTexture(unpack(T.hoverFill)); self.bg:Show() end end)
-        r:SetScript("OnLeave", function(self) if not self.on then self.bg:Hide() end end)
-        r.src = r:CreateTexture(nil, "OVERLAY"); r.src:SetSize(16, 16)
-        r.prog = CreateFrame("StatusBar", nil, r); r.prog:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); r.prog:SetMinMaxValues(0, 1)
-        r.prog:SetHeight(3); r.prog:SetPoint("BOTTOMLEFT", 6, 2); r.prog:SetPoint("BOTTOMRIGHT", -6, 2)
-        T.OnTheme(function() r.prog:SetStatusBarColor(unpack(T.accentRGB)) end)
-        local pbg = r.prog:CreateTexture(nil, "BACKGROUND"); pbg:SetAllPoints(); T.Solid(pbg, "track")
-        rowPool[rowUsed] = r
-    end
-    r:ClearAllPoints()
-    r:SetPoint("TOPLEFT", sideContent, "TOPLEFT", 0, -sideY)
-    r:SetPoint("RIGHT", sideContent, "RIGHT", 0, 0)
-    r:Show()
-    if r.line then r.line:Hide() end
-    if r.src then r.src:Hide() end
-    if r.prog then r.prog:Hide() end
-    r:SetHeight(28)
-    sideY = sideY + 28
-    return r
-end
-
-local function setRow(r, text, count, on, indent, dotRGB, atlas, header, stKey)
-    r.on = on
-    if on then r.bg:SetColorTexture(unpack(T.active)); r.bg:Show(); r.bar:Show() else r.bg:Hide(); r.bar:Hide() end
-    r.label:ClearAllPoints()
-    local x = 6 + (indent or 0)
-    if stKey and T.SetStatusIcon(r.dot, stKey, not on) then r.dot:SetSize(15, 15); x = x + 19
-    elseif atlas and T.HasAtlas(atlas) then r.dot:SetAtlas(atlas); r.dot:SetVertexColor(1, 1, 1); r.dot:SetSize(14, 14); r.dot:Show(); x = x + 18
-    elseif dotRGB then r.dot:SetColorTexture(dotRGB[1], dotRGB[2], dotRGB[3], 1); r.dot:SetSize(8, 8); r.dot:Show(); x = x + 14
-    else r.dot:Hide() end
-    r.dot:ClearAllPoints(); r.dot:SetPoint("LEFT", 6 + (indent or 0), 0)
-    r.label:SetPoint("LEFT", x, 0)
-    r.label:SetPoint("RIGHT", -40, 0)
-    if header then
-        r.label:SetFontObject("HousemateTag"); r.label:SetText(text:upper()); r.label:SetTextColor(T.RGB(T.label))
-    else
-        r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and T.activeText or T.text))
-    end
-    r.count:SetText(count and T.Number(count) or "")
-    r.count:SetTextColor(T.RGB(on and T.activeText or T.muted))
-end
-
--- A collection bar under a row: owned / total.
-local function setProgress(r, ownedN, total)
-    if not total or total == 0 then return end
-    r:SetHeight(34); sideY = sideY + 6
-    r.count:SetText(T.Number(ownedN or 0) .. " / " .. T.Number(total))
-    r.prog:SetValue((ownedN or 0) / total)
-    r.prog:Show()
-end
-
-local sideLines = {}
-local sideLineUsed = 0
-local function sideLine(height)
-    sideLineUsed = sideLineUsed + 1
-    local i = sideLineUsed
-    local t = sideLines[i]
-    if not t then t = T.Divider(sideContent); sideLines[i] = t end
-    t:ClearAllPoints()
-    t:SetPoint("TOPLEFT", sideContent, "TOPLEFT", 0, -(sideY + (height or 6)))
-    t:SetPoint("RIGHT", sideContent, "RIGHT")
-    t:Show()
-    sideY = sideY + (height or 6) * 2
-end
+local sidebar
 
 local function toggle(group, key)
     Browser.filters[group] = Browser.filters[group] or {}
@@ -568,30 +558,22 @@ local function toggle(group, key)
 end
 local function isOn(group, key) return Browser.filters[group] and Browser.filters[group][key] or false end
 
-local headerLines = {}
 local function header(text, key)
-    sideY = sideY + 6
-    local r = sideRow()
-    local sign = key and (collapsed[key] and "+" or "–") or nil
-    setRow(r, text, nil, false, 0, nil, nil, true)
-    r.count:SetText(sign or "")
-    if not r.line then
-        r.line = T.Divider(r)
-        r.line:SetPoint("BOTTOMLEFT", 0, 1); r.line:SetPoint("BOTTOMRIGHT", 0, 1)
-    end
-    r.line:Show()
-    r:SetScript("OnClick", key and function() collapsed[key] = not collapsed[key]; Browser.Refresh() end or nil)
-    return r
+    sidebar:Header(text, key and collapsed[key], key and function() collapsed[key] = not collapsed[key]; Browser.Refresh() end)
 end
 
 local staticCounts
-function Browser.ResetCounts() staticCounts = nil end
+function Browser.ResetCounts() staticCounts = nil end -- also when the view or the saved list changes
 local function computeStatic()
-    staticCounts = { gold = 0, side = {}, source = {}, prof = {}, size = {}, tags = {}, ownedSize = {}, ownedTags = {} }
+    staticCounts = { all = 0, owned = 0, cost = {}, side = {}, source = {}, prof = {}, size = {}, tags = {}, ownedSize = {}, ownedTags = {} }
+    local only = viewKey == "Later" and ns.App.later
     for _, entry in pairs(ns.Catalog.entries) do
+      if not only or only[entry.recordID] then
         local f = facts(entry)
         local isOwned = owned(entry.info) > 0
+        staticCounts.all = staticCounts.all + 1
         if isOwned then
+            staticCounts.owned = staticCounts.owned + 1
             local s2 = entry.info.size
             if s2 then staticCounts.ownedSize[s2] = (staticCounts.ownedSize[s2] or 0) + 1 end
             for id in pairs(f.tags) do staticCounts.ownedTags[id] = (staticCounts.ownedTags[id] or 0) + 1 end
@@ -599,83 +581,109 @@ local function computeStatic()
         for k in pairs(f.kinds) do staticCounts.source[k] = (staticCounts.source[k] or 0) + 1 end
         if f.event then staticCounts.source.event = (staticCounts.source.event or 0) + 1 end
         for p in pairs(f.profs) do staticCounts.prof[p] = (staticCounts.prof[p] or 0) + 1 end
-        if f.gold then staticCounts.gold = staticCounts.gold + 1 end
+        for k in pairs(f.cost) do staticCounts.cost[k] = (staticCounts.cost[k] or 0) + 1 end
         staticCounts.side[f.side] = (staticCounts.side[f.side] or 0) + 1
         local s = entry.info.size
         if s then staticCounts.size[s] = (staticCounts.size[s] or 0) + 1 end
         for id in pairs(f.tags) do staticCounts.tags[id] = (staticCounts.tags[id] or 0) + 1 end
+      end
+    end
+end
+
+-- "You have 1,240", and who has it when that's more than one character.
+local function heldText(kind, id)
+    local total, who = ns.App.Held(kind, id)
+    if not total then return nil end
+    local show = kind == "money" and T.Gold or T.Number
+    local lines = {}
+    for i, w in ipairs(who or {}) do
+        if i > 10 then lines[i] = "and " .. (#who - 10) .. " more"; break end
+        lines[i] = w.name .. ": " .. show(w.value)
+    end
+    return "You have " .. show(total), total == 0, lines[1] and table.concat(lines, "\n") or nil
+end
+
+local function buildCurrency()
+    local function row(key, kind, id, name, icon, atlas, indent)
+        local sub, none, who = heldText(kind, id)
+        sidebar:Row({ text = name, count = staticCounts.cost[key] or 0, on = isOn("cost", key), indent = indent, atlas = atlas, tex = icon,
+            sub = sub, dim = none, tip = name, tipBody = who, onClick = function() toggle("cost", key) end })
+    end
+    row("gold", "money", nil, "Gold", nil, "coin-gold")
+    local groups = {}
+    for key in pairs(staticCounts.cost) do
+        if key ~= "gold" then
+            local kind, id, name, icon = costInfo(key)
+            local exp = ns.Corrections.costExpansion[kind][id] or MISC
+            groups[exp] = groups[exp] or {}
+            table.insert(groups[exp], { key = key, kind = kind, id = id, name = name, icon = icon })
+        end
+    end
+    for _, exp in ipairs(COST_GROUPS) do
+        local list = groups[exp]
+        if list then
+            sidebar:Row({ text = exp, art = T.ExpArt(exp) or T.MEDIA .. "tab_vendors", fold = costOpen[exp] and "–" or "+", onClick = function() costOpen[exp] = not costOpen[exp]; Browser.Refresh() end })
+            if costOpen[exp] then
+                table.sort(list, function(x, y) -- most decor first
+                    local nx, ny = staticCounts.cost[x.key], staticCounts.cost[y.key]
+                    if nx ~= ny then return nx > ny end
+                    return x.key < y.key
+                end)
+                for _, c in ipairs(list) do row(c.key, c.kind, c.id, c.name, c.icon, nil, 10) end
+            end
+        end
     end
 end
 
 local function buildSide(counts)
     if not staticCounts then computeStatic() end
-    rowUsed, sideY, sideLineUsed = 0, 4, 0
-    for _, l in ipairs(sideLines) do l:Hide() end
-    for _, r in ipairs(rowPool) do r:Hide() end
+    sidebar = sidebar or T.Sidebar(sideContent)
+    sidebar:Begin()
 
     header("Status")
-    local all = sideRow()
-    setRow(all, "All items", counts.all, status == nil, 0)
-    all:SetScript("OnClick", function() status = nil; Browser.Refresh() end)
-    local c = sideRow()
-    setRow(c, "Collected", counts.collected, status == "collected", 0, nil, nil, nil, "collected")
-    c:SetScript("OnClick", function() status = "collected"; Browser.Refresh() end)
-    sideLine(4)
+    local function pick(key) return function() status = key; Browser.Refresh() end end
+    sidebar:Row({ text = viewKey == "Later" and "All Saved" or "All Items", count = counts.all, on = status == nil, onClick = pick(nil) })
+    sidebar:Row({ text = "Collected", count = counts.collected, on = status == "collected", st = "collected", onClick = pick("collected") })
+    sidebar:Line()
     for _, s in ipairs(STATUS) do
-        local r = sideRow()
-        setRow(r, s[2], counts[s[1]], status == s[1], 0, nil, nil, nil, s[1])
-        r:SetScript("OnClick", function() status = s[1]; Browser.Refresh() end)
+        sidebar:Row({ text = s[2], count = counts[s[1]], on = status == s[1], st = s[1], onClick = pick(s[1]) })
     end
-    sideY = sideY + 10
+    sidebar:Gap()
 
-    header("Price", "Price")
-    if not collapsed.Price then
-        local r = sideRow()
-        setRow(r, GOLD, staticCounts.gold, isOn("gold", "yes"), 0)
-        r:SetScript("OnClick", function() toggle("gold", "yes") end)
-    end
-    sideY = sideY + 10
+    header("Currency", "Currency")
+    if not collapsed.Currency then buildCurrency() end
+    sidebar:Gap()
 
     header("Faction", "Faction")
     for _, s in ipairs(collapsed.Faction and {} or SIDES) do
-        local r = sideRow()
-        setRow(r, s[2], staticCounts.side[s[1]] or 0, isOn("side", s[1]), 0, nil, T.ATLAS[s[1]])
-        r:SetScript("OnClick", function() toggle("side", s[1]) end)
+        sidebar:Row({ text = s[2], count = staticCounts.side[s[1]] or 0, on = isOn("side", s[1]), atlas = T.ATLAS[s[1]], art = s[1] == "both" and T.BOTH or nil,
+            onClick = function() toggle("side", s[1]) end })
     end
-    sideY = sideY + 10
+    sidebar:Gap()
 
     header("Source", "Source")
     for _, s in ipairs(collapsed.Source and {} or SOURCES) do
         local n = staticCounts.source[s[1]] and (counts.source[s[1]] or 0)
         if n then
-            local r = sideRow()
-            local label = s[2]
-            if s[1] == "profession" then label = label .. (collapsed.profession and "  +" or "  –") end
-            setRow(r, label, n, isOn("source", s[1]), 18)
-            r.src:ClearAllPoints(); r.src:SetPoint("LEFT", 4, 0)
-            if s[1] ~= "profession" then T.SetSourceIcon(r.src, s[1]) else
-                if T.HasAtlas("UI-HUD-MicroMenu-Professions-Up") then r.src:SetAtlas("UI-HUD-MicroMenu-Professions-Up"); r.src:Show()
-                else T.SetSourceIcon(r.src, nil, "Blacksmithing") end
-            end
-            r:SetScript("OnClick", function()
-                if s[1] == "profession" and collapsed.profession then collapsed.profession = false end
-                toggle("source", s[1])
-            end)
+            local prof = s[1] == "profession"
+            local own = prof and T.HasAtlas("UI-HUD-MicroMenu-Professions-Up") and "UI-HUD-MicroMenu-Professions-Up" or nil
+            sidebar:Row({ text = s[2] .. (prof and (collapsed.profession and "  +" or "  –") or ""), count = n, on = isOn("source", s[1]),
+                atlas = own, src = not prof and s[1] or nil, prof = prof and not own and "Blacksmithing" or nil,
+                onClick = function()
+                    if prof and collapsed.profession then collapsed.profession = false end
+                    toggle("source", s[1])
+                end })
             if s[1] == "profession" and not collapsed.profession then
                 local profs = {}
                 for p in pairs(staticCounts.prof) do profs[#profs + 1] = p end
                 table.sort(profs)
                 for _, p in ipairs(profs) do
-                    local pr = sideRow()
-                    setRow(pr, p, counts.prof[p] or 0, isOn("prof", p), 36)
-                    pr.src:ClearAllPoints(); pr.src:SetPoint("LEFT", 20, 0)
-                    T.SetSourceIcon(pr.src, nil, p)
-                    pr:SetScript("OnClick", function() toggle("prof", p) end)
+                    sidebar:Row({ text = p, count = counts.prof[p] or 0, on = isOn("prof", p), indent = 18, prof = p, onClick = function() toggle("prof", p) end })
                 end
             end
         end
     end
-    sideY = sideY + 10
+    sidebar:Gap()
 
     -- Blizzard's own tag groups, each its own section
     local function tagSection(g)
@@ -684,11 +692,17 @@ local function buildSide(counts)
         local tags = {}
         for _, t in pairs(g.tags or {}) do if t.tagID and staticCounts.tags[t.tagID] then tags[#tags + 1] = t end end
         table.sort(tags, function(a, b) return (a.orderIndex or 0) < (b.orderIndex or 0) or ((a.orderIndex or 0) == (b.orderIndex or 0) and (a.tagName or "") < (b.tagName or "")) end)
+        local exp = g.groupName == "Expansion"
+        if exp then
+            sidebar:Row({ text = "All Expansions", owned = staticCounts.owned, total = staticCounts.all, on = not groupActive("Expansion"), art = T.EXP_ALL,
+                onClick = function() Browser.filters.Expansion = {}; Browser.Refresh() end })
+        end
         for _, t in ipairs(tags) do
-            local r = sideRow()
-            setRow(r, t.tagName or "", staticCounts.tags[t.tagID], isOn(g.groupName, t.tagID), 0)
-            setProgress(r, staticCounts.ownedTags[t.tagID], staticCounts.tags[t.tagID])
-            r:SetScript("OnClick", function() toggle(g.groupName, t.tagID) end)
+            local have, total = staticCounts.ownedTags[t.tagID] or 0, staticCounts.tags[t.tagID]
+            local r = sidebar:Row({ text = t.tagName or "", on = isOn(g.groupName, t.tagID), onClick = function() toggle(g.groupName, t.tagID) end,
+                art = exp and T.ExpArt(t.tagName) or nil, owned = have, total = total,
+                tip = exp and t.tagName or nil, tipBody = exp and T.Number(have) .. " of " .. T.Number(total) .. " decor collected" or nil })
+            if not exp then sidebar:Progress(r, have, total) end
         end
     end
     local order = { "Expansion", "Size", "Theme", "Style", "Culture" }
@@ -699,10 +713,8 @@ local function buildSide(counts)
             if not collapsed.Size then
                 for _, s in ipairs({ 65, 66, 67, 68, 69 }) do
                     if staticCounts.size[s] then
-                        local r = sideRow()
-                        setRow(r, T.SIZE[s], staticCounts.size[s], isOn("size", s), 0)
-                        setProgress(r, staticCounts.ownedSize[s], staticCounts.size[s])
-                        r:SetScript("OnClick", function() toggle("size", s) end)
+                        local r = sidebar:Row({ text = T.SIZE[s], on = isOn("size", s), onClick = function() toggle("size", s) end })
+                        sidebar:Progress(r, staticCounts.ownedSize[s], staticCounts.size[s])
                     end
                 end
             end
@@ -712,7 +724,7 @@ local function buildSide(counts)
         end
     end
     for _, g in ipairs(tagGroups) do if not done[g.groupName] and g.groupName ~= "Size" then tagSection(g) end end
-    sideContent:SetHeight(sideY + 10)
+    sidebar:Finish()
 end
 
 ---------------------------------------------------------------------------
@@ -730,11 +742,12 @@ end
 
 local function layout()
     local panelW = ns.ItemPanel.WIDTH
-    local chipsH = 0
+    local barH = viewKey == "Later" and 40 or 0
+    local chipsH = barH
     if filterBar then
         filterBar:ClearAllPoints()
-        filterBar:SetPoint("TOPLEFT", gridArea, "TOPLEFT", 12, -10); filterBar:SetPoint("RIGHT", gridArea, "RIGHT", -12, 0)
-        if filterBar:IsShown() then chipsH = filterBar:GetHeight() + 12 end
+        filterBar:SetPoint("TOPLEFT", gridArea, "TOPLEFT", 12, -10 - barH); filterBar:SetPoint("RIGHT", gridArea, "RIGHT", -12, 0)
+        if filterBar:IsShown() then chipsH = barH + filterBar:GetHeight() + 12 end
     end
     local availW = frame:GetWidth() - SIDE_W - panelW - EDGE - 24 - 20 - 16
     cols = math.max(2, math.floor((availW + GAP) / (MIN_TILE + GAP)))
@@ -752,9 +765,13 @@ function Browser.BuildFilterChips()
     for _, s in ipairs(SOURCES) do
         if isOn("source", s[1]) then picks[#picks + 1] = { text = s[2], src = s[1], off = function() Browser.filters.source[s[1]] = nil end } end
     end
-    if isOn("gold", "yes") then picks[#picks + 1] = { text = GOLD, off = function() Browser.filters.gold.yes = nil end } end
+    for key in pairs(Browser.filters.cost or {}) do
+        local _, name, icon
+        if key ~= "gold" then _, _, name, icon = costInfo(key) end
+        picks[#picks + 1] = { text = name or "Gold", tex = icon, atlas = not name and "coin-gold" or nil, off = function() Browser.filters.cost[key] = nil end }
+    end
     for _, s in ipairs(SIDES) do
-        if isOn("side", s[1]) then picks[#picks + 1] = { text = s[2], off = function() Browser.filters.side[s[1]] = nil end } end
+        if isOn("side", s[1]) then picks[#picks + 1] = { text = s[2], atlas = T.ATLAS[s[1]], art = s[1] == "both" and T.BOTH or nil, off = function() Browser.filters.side[s[1]] = nil end } end
     end
     for p in pairs(Browser.filters.prof or {}) do picks[#picks + 1] = { text = p, prof = p, off = function() Browser.filters.prof[p] = nil end } end
     for s in pairs(Browser.filters.size or {}) do picks[#picks + 1] = { text = T.SIZE and T.SIZE[s] or tostring(s), off = function() Browser.filters.size[s] = nil end } end
@@ -762,13 +779,132 @@ function Browser.BuildFilterChips()
         for id in pairs(Browser.filters[g.groupName] or {}) do
             local name
             for _, t in pairs(g.tags or {}) do if t.tagID == id then name = t.tagName end end
-            picks[#picks + 1] = { text = name or "", off = function() Browser.filters[g.groupName][id] = nil end }
+            picks[#picks + 1] = { text = name or "", art = g.groupName == "Expansion" and T.ExpArt(name) or nil, off = function() Browser.filters[g.groupName][id] = nil end }
         end
     end
     T.FilterChips(filterBar, picks, function()
         status = nil
         for k in pairs(Browser.filters) do Browser.filters[k] = {} end
     end, Browser.Refresh)
+end
+
+---------------------------------------------------------------------------
+-- Saved for Later: remove one with its bookmark, or several from this bar
+---------------------------------------------------------------------------
+local function items(n) return T.Number(n) .. (n == 1 and " item" or " items") end
+
+-- Saved decor you have by now, whatever the filters show.
+local function savedNow()
+    local all, collected = 0, {}
+    for _, e in pairs(ns.Catalog.entries) do
+        if ns.App.later[e.recordID] then
+            all = all + 1
+            if owned(e.info) > 0 then collected[#collected + 1] = e.recordID end
+        end
+    end
+    return all, collected
+end
+
+local function stopPicking() picking, asking = nil, nil end
+
+function Browser.Pick(entry)
+    picking[entry.recordID] = (not picking[entry.recordID]) or nil
+    asking = nil
+    Browser.Marks()
+end
+
+local function buildLaterBar()
+    local bar = CreateFrame("Frame", nil, gridArea)
+    bar:SetHeight(28)
+    bar:SetPoint("TOPLEFT", 12, -10); bar:SetPoint("TOPRIGHT", -30, -10)
+    bar.text = bar:CreateFontString(nil, "OVERLAY", "HousemateBody"); bar.text:SetPoint("LEFT", 2, 0)
+    bar.text:SetJustifyH("LEFT"); bar.text:SetWordWrap(false)
+    bar.buttons = {}
+    local function button(key, onClick, kind)
+        local b = ns.theme:CreateButton(bar, { text = "", height = 28, kind = kind })
+        b.label:SetFont(STANDARD_TEXT_FONT, 12, "")
+        b:SetScript("OnClick", onClick)
+        bar.buttons[key] = b
+    end
+    local function redraw() Browser.Marks() end
+    button("select", function() picking = {}; redraw() end)
+    button("collected", function() local _, ids = savedNow(); asking = ids; redraw() end)
+    button("all", function() for _, e in ipairs(bar.list or {}) do picking[e.recordID] = true end; redraw() end)
+    button("remove", function()
+        asking = {}
+        for id in pairs(picking) do asking[#asking + 1] = id end
+        redraw()
+    end)
+    button("cancel", function() stopPicking(); redraw() end)
+    button("yes", function() local ids = asking; stopPicking(); ns.App.RemoveFromLater(ids) end, "danger")
+    button("no", function() asking = nil; redraw() end)
+    laterBar = bar
+end
+
+-- What the bar says now: the two ways to remove, the picks, or the question.
+local function updateLaterBar()
+    if viewKey ~= "Later" then if laterBar then laterBar:Hide() end; return end
+    if not laterBar then buildLaterBar() end
+    local bar, all, collected = laterBar, savedNow()
+    bar.all = all
+    for _, b in pairs(bar.buttons) do b:Hide() end
+    local right
+    local function show(key, label, usable) -- from the right
+        local b = bar.buttons[key]
+        b:SetText(label); b:SetWidth(math.ceil(b.label:GetUnboundedStringWidth()) + (key == "yes" and 52 or 28)) -- "yes" has the red button's icon
+        b:SetUsable(usable ~= false)
+        b:ClearAllPoints()
+        if right then b:SetPoint("RIGHT", right, "LEFT", -8, 0) else b:SetPoint("RIGHT") end
+        b:Show()
+        right = b
+    end
+    if asking then
+        bar.text:SetText("Remove " .. items(#asking) .. "?")
+        show("no", "Keep"); show("yes", "Remove")
+    elseif picking then
+        local n = 0
+        for _ in pairs(picking) do n = n + 1 end
+        bar.text:SetText(n == 0 and "Pick items" or T.Number(n) .. " selected")
+        show("cancel", "Cancel"); show("remove", n > 0 and "Remove (" .. T.Number(n) .. ")" or "Remove", n > 0); show("all", "Select All")
+    else
+        bar.text:SetText(T.Number(all) .. " saved")
+        show("collected", #collected > 0 and "Remove Collected (" .. T.Number(#collected) .. ")" or "Remove Collected", #collected > 0)
+        show("select", "Select", all > 0)
+    end
+    bar.text:SetPoint("RIGHT", right, "LEFT", -10, 0)
+    bar:Show()
+end
+
+-- Only the bookmarks (or tick boxes) and the bar: the tiles and their models stay as they are.
+function Browser.Marks()
+    if not (frame and frame:IsShown()) then return end
+    scrollBox:ForEachFrame(function(row)
+        for _, tile in ipairs(row.tiles or {}) do if tile:IsShown() and tile.entry then markLater(tile) end end
+    end)
+    updateLaterBar()
+end
+
+-- Something was saved or removed.
+function Browser.LaterChanged()
+    if viewKey == "Later" or Browser.CurrentTab() ~= "Catalog" then
+        if viewKey == "Later" then Browser.ResetCounts() end
+        Browser.Refresh()
+    else
+        Browser.Marks()
+        if panel then panel:Render() end
+    end
+end
+
+-- Switch between the two sets of filters and picks.
+local function useView(key)
+    if key == viewKey then return end
+    local from, to = views[viewKey], views[key]
+    from.filters, from.status, from.entry = Browser.filters, status, panel.entry
+    Browser.filters, status = to.filters, to.status
+    viewKey = key
+    stopPicking()
+    Browser.ResetCounts()
+    panel:SetEntry(to.entry)
 end
 
 local pendingLayout = false
@@ -880,18 +1016,17 @@ local function build()
         C_Timer.After(0.2, function() if mine == Browser.typing then Browser.Refresh() end end)
     end)
 
-    -- tabs (Wishlist arrives in a later stage)
+    -- tabs
     local tabs = theme:CreateTabs(frame, {
         height = TABS_H, selected = "Catalog", onSelect = function(key) Browser.SetTab(key) end,
         tabs = {
-            { key = "Catalog", text = "Catalog" }, { key = "Vendors", text = "Vendors" }, { key = "Reputation", text = "Reputation" },
-            { key = "Wishlist", text = "Wishlist", tooltip = "Wishlist", tooltipBody = "Coming in a later test build." },
+            { key = "Catalog", text = "Catalog", icon = T.MEDIA .. "tab_catalog" },
+            { key = "Vendors", text = "Vendors", icon = T.MEDIA .. "tab_vendors" },
+            { key = "Reputation", text = "Reputation", icon = T.MEDIA .. "tab_rep" },
+            { key = "Later", text = "Saved for Later", icon = T.MEDIA .. "tab_later" },
         },
     })
     tabs:SetPoint("TOPLEFT", frame, "TOPLEFT", EDGE, -(HEADER_H + 10)); tabs:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -EDGE, -(HEADER_H + 10))
-    for _, tab in ipairs(tabs.tabs) do
-        if tab.key == "Wishlist" then tab:SetMotionScriptsWhileDisabled(true); tab:SetUsable(false) end
-    end
     Browser.tabsFrame = tabs
 
     -- left: filters
@@ -957,7 +1092,7 @@ local function build()
     Browser.message = frame:CreateFontString(nil, "OVERLAY", "HousemateBody")
     Browser.message:SetPoint("CENTER", gridArea, "CENTER"); T.TextColor(Browser.message, "muted")
     Browser.message:Hide()
-    frame:HookScript("OnHide", function() T.ClosePopups(); ns.Settings.Hide(); ns.App.Release() end)
+    frame:HookScript("OnHide", function() stopPicking(); T.ClosePopups(); ns.Settings.Hide(); ns.App.Release() end)
     -- A new theme: the lists have colors inside their texts, so draw them again, once
     -- you stop dragging in the color picker.
     T.OnTheme(function()
@@ -971,9 +1106,11 @@ end
 function Browser.IsShown() return frame and frame:IsShown() or false end
 
 local currentTab = "Catalog"
+function Browser.CurrentTab() return currentTab end
 function Browser.SetTab(name)
     currentTab = name
-    local catalog = name == "Catalog"
+    local catalog = name == "Catalog" or name == "Later"
+    useView(name == "Later" and "Later" or "Catalog")
     side:SetShown(catalog); gridArea:SetShown(catalog); panel.frame:SetShown(catalog)
     if Browser.sideLine then Browser.sideLine:SetShown(catalog) end
     if name == "Vendors" and ns.VendorsView and not Browser.vendorsView then
@@ -1013,13 +1150,28 @@ function Browser.Refresh()
     end
     labelDrops()
     local list, counts = results()
+    if viewKey == "Later" then
+        if picking then -- never remove something the filters hide
+            local shown = {}
+            for _, e in ipairs(list) do shown[e.recordID] = picking[e.recordID] end
+            picking = shown
+        end
+        if not panel.entry and list[1] then panel.entry = list[1] end
+    end
+    updateLaterBar()
+    if laterBar then laterBar.list = list end
     buildSide(counts)
     local hadH = filterBar:IsShown() and filterBar:GetHeight() or 0
     Browser.BuildFilterChips()
     local newH = filterBar:IsShown() and filterBar:GetHeight() or 0
-    if hadH ~= newH then layout() end
-    if #list == 0 then say("Nothing matches these filters.") end
-    countText:SetText(string.format("Showing %s of %s", T.Number(#list), T.Number(counts.all)))
+    if hadH ~= newH or Browser.laidOut ~= viewKey then Browser.laidOut = viewKey; layout() end
+    if #list == 0 then
+        say(viewKey == "Later" and not next(ns.App.later) and "Nothing saved yet. In Catalog, click the bookmark on decor you want to get soon."
+            or "Nothing matches these filters.")
+    end
+    -- Saved for Later says how many above the tiles; this only adds what a filter leaves
+    local total = viewKey == "Later" and laterBar.all or counts.all
+    countText:SetText(viewKey == "Later" and #list == total and "" or string.format("Showing %s of %s", T.Number(#list), T.Number(total)))
     local rows = {}
     for i = 1, #list, cols do
         local items = {}
@@ -1045,6 +1197,7 @@ end
 -- select it and scroll to it.
 function Browser.Reveal(entry)
     if not frame then build() end
+    useView("Catalog")
     -- only clear the filters when they would hide it
     local pass, passSource = passesFilters(entry, activeTagGroups())
     if not (pass and passSource and (not status or bucket(entry) == status)) then

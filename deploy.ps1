@@ -44,7 +44,7 @@ if ($LASTEXITCODE -ge 8) {
 $Installed = Get-AddonInfo $TargetToc
 Write-Host "Done. $($Installed.Name) $($Installed.Version) is in $Target" -ForegroundColor Green
 if ($TocChanged) {
-    Write-Host "Quit WoW and start it again. After only a /reload, WoW still shows the old version number and skips new files." -ForegroundColor Yellow
+    Write-Host "Type /reload in WoW. If something new is missing, quit WoW and start it again." -ForegroundColor Yellow
 } else {
     Write-Host "Type /reload in WoW. If the game shows another version, quit WoW and start it again." -ForegroundColor Green
 }

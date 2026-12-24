@@ -192,7 +192,8 @@ Theme.ICON = { shop = "" }
 Theme.OnTheme(function()
     Theme.ICON.good = atlas("housing-dashboard-small-checkmark")   -- Blizzard_HousingDashboardInitiatives.xml
         or Theme.Color("good", "+")
-    Theme.ICON.warn = Theme.Color("warn", "!")                     -- text: no confirmed Blizzard icon
+    Theme.ICON.warn = atlas("services-icon-warning", 16)            -- the game's yellow warning triangle
+        or Theme.Color("warn", "!")
     Theme.ICON.info = Theme.Color("info", "i")
 end)
 function Theme.FactionIcon(faction)
@@ -235,31 +236,31 @@ function Theme.AfterText(r)
     return "Sold only after you got it from its promotion or bundle"
 end
 
--- Rounded panel: our own sliced textures (Media/*.tga), tinted in code, so the
+-- Rounded panel: sliced textures, tinted in code, so the
 -- corners stay crisp at any size. Keeps SetBackdropColor / SetBackdropBorderColor
 -- so the rest of the code can recolour it.
 local MEDIA = "Interface\\AddOns\\" .. (select(1, ...) or "Housemate") .. "\\Media\\"
 Theme.MEDIA = MEDIA
-local function sliced(tex, file, margin)
-    tex:SetTexture(MEDIA .. file)
-    if tex.SetTextureSliceMargins then
-        tex:SetTextureSliceMargins(margin, margin, margin, margin)
-        if tex.SetTextureSliceMode and Enum.UITextureSliceMode then tex:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched) end
-    end
+-- LiseUI's own shapes, so our frames have the same corners as its buttons.
+local function sliced(tex, art)
+    if tex.art == art then return end
+    tex.art = art
+    tex:SetTexture(lib.media .. art); tex:SetTextureSliceMargins(8, 8, 8, 8)
 end
 local function setFill(self, r, g, b, a) if self.hmFill then self.hmFill:SetVertexColor(r, g, b, a or 1) end end
 local function setRing(self, r, g, b, a) if self.hmRing then self.hmRing:SetVertexColor(r, g, b, a or 1) end end
 local function paintFlat(frame)
     local f, r = frame.hmFillColor, frame.hmRingColor
+    -- selected or under the mouse: a thicker edge, so it isn't color alone
+    sliced(frame.hmRing, (r == Theme.accentRGB or r == Theme.hover) and "RoundThick" or "RoundLine")
     setFill(frame, f[1], f[2], f[3], f[4]); setRing(frame, r[1], r[2], r[3], r[4])
 end
 -- Give the border another color, such as the accent for "selected".
 function Theme.Ring(frame, color)
     frame.hmRingColor = color
-    setRing(frame, color[1], color[2], color[3], color[4])
+    paintFlat(frame)
 end
-function Theme.Flat(frame, fill, border, radius)
-    radius = radius or 8
+function Theme.Flat(frame, fill, border)
     local new = not frame.hmFill
     if not frame.hmFill then
         frame.hmFill = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
@@ -269,28 +270,16 @@ function Theme.Flat(frame, fill, border, radius)
         frame.SetBackdropColor = setFill
         frame.SetBackdropBorderColor = setRing
     end
-    local f, r = (radius >= 12 and "fill12") or (radius <= 4 and "fill4") or "fill8", (radius >= 12 and "ring12") or (radius <= 4 and "ring4") or "ring8"
-    local m = (radius >= 12 and 14) or (radius <= 4 and 6) or 10
-    sliced(frame.hmFill, f .. ".tga", m)
-    sliced(frame.hmRing, r .. ".tga", m)
+    sliced(frame.hmFill, "RoundFill")
     frame.hmFillColor, frame.hmRingColor = fill or Theme.panel, border or Theme.line
     if new then Theme.OnTheme(function() paintFlat(frame) end) else paintFlat(frame) end
 end
 function Theme.Panel(frame) Theme.Flat(frame, Theme.panel, Theme.line) end
 
--- Flat button: text, hover highlight, optional "primary" (accent) style.
+-- A LiseUI button. primary: the one main action of the view.
 function Theme.Button(parent, text, width, primary)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(width or 100, 30)
-    Theme.Flat(b, primary and Theme.rich or Theme.raised, primary and Theme.accentRGB or Theme.control)
-    b.text = b:CreateFontString(nil, "OVERLAY", primary and "HousemateBold" or "HousemateBody")
-    b.text:SetPoint("CENTER")
-    b.text:SetText(text or "")
-    if primary then b.text:SetTextColor(unpack(lib.palette.text)) else Theme.TextColor(b.text, "buttonText") end
-    b:SetScript("OnEnter", function(self) Theme.Ring(self, Theme.hover) end)
-    b:SetScript("OnLeave", function(self) Theme.Ring(self, self.primary and Theme.accentRGB or Theme.control) end)
-    b.primary = primary
-    function b:SetLabel(t) self.text:SetText(t) end
+    local b = look:CreateButton(parent, { text = text, width = width or 100, height = 28, kind = primary and "primary" or nil })
+    b.label:SetFont(STANDARD_TEXT_FONT, 12, "")
     return b
 end
 
@@ -338,6 +327,40 @@ function Theme.CostName(c)
     return ""
 end
 
+-- The banner above each expansion's cards (Vendors, Reputation): logo, name, count, and its decor (a Tally).
+Theme.EXP_BANNER_H = 44
+function Theme.ExpBanner(row, name, count, decor)
+    local b = row.banner
+    if not b then
+        b = CreateFrame("Frame", nil, row)
+        b:SetPoint("TOPLEFT"); b:SetPoint("TOPRIGHT"); b:SetHeight(Theme.EXP_BANNER_H)
+        Theme.Flat(b, Theme.card, Theme.line)
+        b.glow = b:CreateTexture(nil, "BORDER")
+        b.glow:SetPoint("TOPLEFT", 2, -2); b.glow:SetPoint("BOTTOMRIGHT", -2, 2)
+        b.glow:SetColorTexture(1, 1, 1, 1)
+        Theme.OnTheme(function()
+            local c = Theme.accentRGB
+            b.glow:SetGradient("HORIZONTAL", CreateColor(c[1], c[2], c[3], 0.32), CreateColor(c[1], c[2], c[3], 0.03))
+        end)
+        b.logo = b:CreateTexture(nil, "OVERLAY")
+        b.name = b:CreateFontString(nil, "OVERLAY", "HousemateLarge"); b.name:SetFont(STANDARD_TEXT_FONT, 18, "")
+        b.name:SetJustifyH("LEFT"); b.name:SetWordWrap(false)
+        b.decor = b:CreateFontString(nil, "OVERLAY", "HousemateBody"); b.decor:SetPoint("RIGHT", -14, 0)
+        b.count = b:CreateFontString(nil, "OVERLAY", "HousemateBody"); b.count:SetPoint("RIGHT", b.decor, "LEFT", 0, 0)
+        row.banner = b
+    end
+    local logo = Theme.ExpLogo(name)
+    b.logo:ClearAllPoints(); b.logo:SetPoint("LEFT", 10, 0)
+    if logo then b.logo:SetTexture(logo); b.logo:SetSize(76, 38)
+    else b.logo:SetTexture(Theme.ExpArt(name) or Theme.EXP_ALL); b.logo:SetSize(28, 28) end
+    b.name:ClearAllPoints(); b.name:SetPoint("LEFT", b.logo, "RIGHT", 12, 0); b.name:SetPoint("RIGHT", b.count, "LEFT", -10, 0)
+    b.name:SetText(name:upper()); b.name:SetTextColor(Theme.TextRGB(Theme.label))
+    b.decor:SetText(Theme.CountText(decor.owned, decor.total) .. " decor")
+    b.decor:SetTextColor(Theme.TextRGB(Theme.CountColor(decor.owned, decor.total)))
+    b.count:SetText(count .. "  ·  "); b.count:SetTextColor(Theme.TextRGB(Theme.text))
+    b:Show()
+end
+
 -- Copy box: WoW can't select normal text, so this shows it in an edit box,
 -- already selected, ready for Ctrl+C. Escape or Enter closes it.
 -- One pop-up at a time: opening one closes the other, and any tooltip.
@@ -358,18 +381,16 @@ function Theme.Copy(text)
     onlyPopup("copyFrame")
     local f = Theme.copyFrame
     if not f then
-        f = CreateFrame("Frame", "HousemateCopy", UIParent)
-        Theme.Flat(f, Theme.card, Theme.accentRGB)
-        f:SetSize(420, 74); f:SetPoint("CENTER", 0, 120); f:SetFrameStrata("DIALOG"); f:EnableMouse(true)
-        f.label = f:CreateFontString(nil, "OVERLAY", "HousemateLabel"); f.label:SetPoint("TOPLEFT", 12, -10)
-        f.label:SetText("PRESS CTRL+C TO COPY")
-        f.box = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
-        f.box:SetPoint("BOTTOMLEFT", 18, 14); f.box:SetPoint("BOTTOMRIGHT", -14, 14); f.box:SetHeight(24)
-        f.box:SetAutoFocus(true)
-        f.box:SetScript("OnEscapePressed", function() f:Hide() end)
-        f.box:SetScript("OnEnterPressed", function() f:Hide() end)
-        f.box:SetScript("OnEditFocusLost", function() f:Hide() end) -- clicked away: done with it
-        f.box:SetScript("OnKeyUp", function(_, key) if IsControlKeyDown() and key == "C" then C_Timer.After(0.05, function() f:Hide() end) end end)
+        f = look:CreateWindow({ name = "HousemateCopy", title = "Copy", width = 420, height = 116, strata = "DIALOG", escape = true })
+        f:ClearAllPoints(); f:SetPoint("CENTER", 0, 120)
+        local hint = look:CreateText(f.content, 12, "text2"); hint:SetPoint("TOPLEFT", 0, -4)
+        hint:SetText("Press Ctrl+C to copy. This closes by itself.")
+        local function done() f:Hide() end
+        f.box = look:CreateField(f.content, { height = 28, onEnter = done, onEscape = done })
+        f.box:SetFont(STANDARD_TEXT_FONT, 13, "")
+        f.box:SetPoint("BOTTOMLEFT"); f.box:SetPoint("BOTTOMRIGHT")
+        f.box:HookScript("OnEditFocusLost", done) -- clicked away: done with it
+        f.box:SetScript("OnKeyUp", function(_, key) if IsControlKeyDown() and key == "C" then C_Timer.After(0.05, done) end end)
         Theme.copyFrame = f
     end
     f.box:SetText(text or "")
@@ -378,31 +399,37 @@ function Theme.Copy(text)
 end
 -- A small "Copy" button.
 function Theme.CopyButton(parent)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(44, 20)
-    Theme.Flat(b, Theme.raised, Theme.line, 4)
-    b.text = b:CreateFontString(nil, "OVERLAY", "HousemateMuted"); b.text:SetPoint("CENTER"); b.text:SetText("Copy")
-    Theme.TextColor(b.text, "buttonText")
-    b:SetScript("OnEnter", function(self) Theme.Ring(self, Theme.hover) end)
-    b:SetScript("OnLeave", function(self) Theme.Ring(self, Theme.line) end)
-    return b
+    return look:CreateButton(parent, { text = "Copy", width = 48, height = 20 })
 end
 
 -- One set of status words, colors and icons for every tab (Catalog, Vendors, Reputation).
 Theme.STATUS_ORDER = { "canNow", "close", "cantYet", "others" }
 Theme.STATUS = {
     collected = { label = "Collected", color = "good", atlas = "common-icon-checkmark" },
-    canNow = { label = "Can get now", color = "good" },
+    canNow = { label = "Can Get Now", color = "good" },
     close = { label = "Close", color = "warn" },
-    cantYet = { label = "Can't get yet", color = "restrict", atlas = "activities-icon-lock" },
+    cantYet = { label = "Can't Get Yet", color = "restrict", atlas = "activities-icon-lock" },
     others = { label = "Others", color = "other" },
 }
 Theme.STATUS_FILL = { good = { 0.09, 0.21, 0.15 }, warn = { 0.23, 0.18, 0.09 }, restrict = { 0.23, 0.11, 0.11 }, other = { 0.086, 0.165, 0.239 }, neutral = { 0.13, 0.15, 0.18 } }
 
 -- Color for a 0..1 progress: the accent while it fills, green when done. Red and
--- yellow stay for status words only ("Can't get yet", "Close").
+-- yellow stay for status words ("Can't Get Yet", "Close") and collection counts (CountColor).
 function Theme.ProgressColor(p)
     return p and p >= 1 and "good" or Theme.accent
+end
+
+-- How far a collection is: green when complete, yellow from half, red below. Always next to the numbers.
+function Theme.CountColor(ownedN, total)
+    return ownedN >= total and "good" or ownedN * 2 >= total and "warn" or "restrict"
+end
+function Theme.CountText(ownedN, total, sep) return Theme.Number(ownedN) .. (sep or " / ") .. Theme.Number(total) end -- "/" in the narrow side menu
+-- Adds one decor to a tally { owned, total }; the same decor counts once, however many sell it.
+function Theme.Tally(tally, entry)
+    if tally[entry] then return end
+    tally[entry] = true
+    tally.total = (tally.total or 0) + 1
+    tally.owned = (tally.owned or 0) + (ns.Browser.Owned(entry.info) > 0 and 1 or 0)
 end
 
 -- A status pill: dot or icon + word (+ optional count). Works on any frame with .icon/.text (see Theme.Pill).
@@ -467,21 +494,46 @@ function Theme.SetStatusIcon(tex, key, plain)
     return true
 end
 
+-- The Save for Later button of a decor tile: a bookmark, filled when saved.
+-- While you pick several, the same corner is a tick box.
+function Theme.LaterMark(parent)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(24, 24)
+    Theme.Flat(b, { 0.07, 0.08, 0.09, 1 }, Theme.line)
+    b.tex = b:CreateTexture(nil, "OVERLAY"); b.tex:SetSize(16, 16); b.tex:SetPoint("CENTER")
+    function b:Paint()
+        if self.picking then
+            self.tex:SetTexture(Theme.STATUS_ICON.collected); self.tex:SetShown(self.on)
+        else
+            self.tex:SetTexture(Theme.MEDIA .. (self.on and "later_on" or "later_off")); self.tex:Show()
+        end
+        local c = self.on and Theme.accentRGB or { 0.93, 0.9, 0.95 }
+        self.tex:SetVertexColor(c[1], c[2], c[3])
+        self:SetAlpha((self.on or self.over or self.picking) and 1 or 0.45)
+    end
+    function b:Set(on, picking) self.on, self.picking = on and true or false, picking and true or false; self:Paint() end
+    return b
+end
+
 -- Active-filter chips (Catalog, Vendors, Reputation): one chip per pick, × to
--- remove it, then "Clear all". picks = { {text, st|src|prof|atlas, off()} }.
+-- remove it, then "Clear all". picks = { {text, st|src|prof|atlas|tex|art, off()} }.
 function Theme.FilterChips(bar, picks, clearAll, refresh)
     bar.chips = bar.chips or {}
     for _, c in ipairs(bar.chips) do c:Hide() end
+    if bar.clear then bar.clear:Hide() end
     if #picks == 0 then bar:Hide(); bar:SetHeight(1); return 0 end
     bar:Show()
     local function chip(i)
         local c = bar.chips[i]
         if not c then
-            c = CreateFrame("Button", nil, bar)
-            c:SetHeight(26)
-            c.icon = c:CreateTexture(nil, "OVERLAY"); c.icon:SetSize(15, 15); c.icon:SetPoint("LEFT", 8, 0)
-            c.fs = c:CreateFontString(nil, "OVERLAY", "HousemateTag")
-            c.x = c:CreateFontString(nil, "OVERLAY", "HousemateBold"); c.x:SetPoint("RIGHT", -8, 0)
+            c = look:CreateButton(bar, { height = 24, tooltip = "Remove Filter" })
+            c.label:SetFont(STANDARD_TEXT_FONT, 12, "")
+            c.label:SetJustifyH("LEFT")
+            c.mark = c:CreateTexture(nil, "OVERLAY"); c.mark:SetPoint("LEFT", 8, 0)
+            c.x = c:CreateTexture(nil, "OVERLAY"); c.x:SetSize(10, 10); c.x:SetPoint("RIGHT", -8, 0)
+            c.x:SetTexture(lib.media .. "Close")
+            Theme.OnTheme(function() c.x:SetVertexColor(Theme.RGB(Theme.buttonText)) end)
+            c:SetSpace(24)
             bar.chips[i] = c
         end
         return c
@@ -497,32 +549,144 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
     end
     for i, p in ipairs(picks) do
         local c = chip(i)
-        Theme.Flat(c, Theme.raised, Theme.control, 6)
-        local iw = 0
-        c.icon:SetTexCoord(0, 1, 0, 1); c.icon:SetVertexColor(1, 1, 1)
-        if p.st and Theme.SetStatusIcon(c.icon, p.st) then iw = 19
-        elseif (p.src or p.prof) and Theme.SetSourceIcon(c.icon, p.src, p.prof) then iw = 19
-        elseif p.atlas and Theme.HasAtlas(p.atlas) then c.icon:SetAtlas(p.atlas); c.icon:Show(); iw = 19
-        elseif p.color then c.icon:SetColorTexture(Theme.RGB(p.color)); c.icon:SetSize(8, 8); c.icon:Show(); iw = 13
-        else c.icon:Hide() end
-        if not p.color then c.icon:SetSize(15, 15) end
-        c.x:SetText("×"); c.x:SetTextColor(Theme.RGB(Theme.buttonText))
-        c.fs:ClearAllPoints(); c.fs:SetPoint("LEFT", 9 + iw, 0); c.fs:SetText(p.text); c.fs:SetTextColor(Theme.RGB(Theme.buttonText))
-        c:SetWidth(c.fs:GetStringWidth() + 36 + iw)
+        local icon, iw = c.mark, 0
+        icon:SetSize(14, 14); icon:SetTexCoord(0, 1, 0, 1); icon:SetVertexColor(1, 1, 1)
+        if p.st and Theme.SetStatusIcon(icon, p.st) then iw = 19
+        elseif (p.src or p.prof) and Theme.SetSourceIcon(icon, p.src, p.prof) then iw = 19
+        elseif p.atlas and Theme.HasAtlas(p.atlas) then icon:SetAtlas(p.atlas); icon:Show(); iw = 19
+        elseif p.art then icon:SetTexture(p.art); icon:SetSize(16, 16); icon:Show(); iw = 20
+        elseif p.tex then icon:SetTexture(p.tex); icon:SetTexCoord(0.07, 0.93, 0.07, 0.93); icon:Show(); iw = 19
+        elseif p.color then icon:SetColorTexture(Theme.RGB(p.color)); icon:SetSize(8, 8); icon:Show(); iw = 13
+        else icon:Hide() end
+        c.inset = 9 + iw
+        c:SetText(p.text)
+        c:SetWidth(math.ceil(c.label:GetUnboundedStringWidth()) + 34 + iw)
+        c:Paint() -- moves the label to its new inset
         c:SetScript("OnClick", function() p.off(); refresh() end)
         place(c); c:Show()
     end
-    local clear = chip(#picks + 1)
-    Theme.Flat(clear, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 6)
-    clear.icon:Hide(); clear.x:SetText("")
-    clear.fs:ClearAllPoints(); clear.fs:SetPoint("LEFT", 6, 0); clear.fs:SetText("Clear all")
-    clear.fs:SetTextColor(Theme.RGB(Theme.LINK))
-    clear:SetWidth(clear.fs:GetStringWidth() + 14)
-    clear:SetScript("OnClick", function() clearAll(); refresh() end)
-    place(clear); clear:Show()
+    if not bar.clear then
+        bar.clear = look:CreateButton(bar, { kind = "text", text = "Clear All", height = 24 })
+        bar.clear.label:SetFont(STANDARD_TEXT_FONT, 12, "")
+        bar.clear:SetWidth(math.ceil(bar.clear.label:GetUnboundedStringWidth()) + 16)
+    end
+    bar.clear:SetScript("OnClick", function() clearAll(); refresh() end)
+    place(bar.clear); bar.clear:Show()
     local h = y + 26
     bar:SetHeight(h)
     return h
+end
+
+-- The filters on the left, the same in every tab: section titles you can fold,
+-- rows with an icon and a count, and collection bars. Begin, add, Finish; the
+-- frames are used again on the next redraw.
+local Sidebar = {}
+function Theme.Sidebar(content)
+    return setmetatable({ content = content, rows = {}, heads = {}, lines = {} }, { __index = Sidebar })
+end
+function Sidebar:Begin()
+    self.nRow, self.nHead, self.nLine, self.y = 0, 0, 0, 4
+    for _, list in ipairs({ self.rows, self.heads, self.lines }) do for _, r in ipairs(list) do r:Hide() end end
+end
+function Sidebar:Finish() self.content:SetHeight(self.y + 10) end
+function Sidebar:Gap(h) self.y = self.y + (h or 10) end
+function Sidebar:Place(r, height)
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -self.y); r:SetPoint("RIGHT", self.content, "RIGHT")
+    r:SetHeight(height); r:Show()
+    self.y = self.y + height
+    return r
+end
+function Sidebar:Line()
+    self.nLine = self.nLine + 1
+    local t = self.lines[self.nLine]
+    if not t then t = Theme.Divider(self.content); self.lines[self.nLine] = t end
+    t:ClearAllPoints()
+    t:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -(self.y + 4)); t:SetPoint("RIGHT", self.content, "RIGHT")
+    t:Show()
+    self.y = self.y + 8
+end
+-- fold: what a click does. Leave it out for a section that is always open.
+function Sidebar:Header(text, folded, fold)
+    self.y = self.y + 6
+    self.nHead = self.nHead + 1
+    local r = self.heads[self.nHead]
+    if not r then
+        r = CreateFrame("Button", nil, self.content)
+        r.label = r:CreateFontString(nil, "OVERLAY", "HousemateBold"); r.label:SetPoint("LEFT", 6, 0)
+        r.sign = r:CreateFontString(nil, "OVERLAY", "HousemateBold"); r.sign:SetPoint("RIGHT", -8, 0)
+        Theme.TextColor(r.label, "label"); Theme.TextColor(r.sign, "label")
+        r.line = Theme.Divider(r); r.line:SetPoint("BOTTOMLEFT", 0, 1); r.line:SetPoint("BOTTOMRIGHT", 0, 1)
+        local function paint(hex) r.label:SetTextColor(Theme.RGB(hex)); r.sign:SetTextColor(Theme.RGB(hex)) end
+        r:SetScript("OnEnter", function() if r.fold then paint(Theme.text) end end)
+        r:SetScript("OnLeave", function() paint(Theme.label) end)
+        r:SetScript("OnClick", function() if r.fold then r.fold() end end)
+        self.heads[self.nHead] = r
+    end
+    r.fold = fold
+    r.label:SetText(text)
+    r.sign:SetText(fold and (folded and "+" or "–") or "")
+    return self:Place(r, 28)
+end
+-- o: text, count (or fold: "+" or "–", or owned and total), on, indent, onClick, sub (a second, quiet line),
+-- dim (you have none), tip / tipBody, and one icon: st (a status), atlas, tex (an
+-- icon file), art (our own picture), rgb (a colored dot), or src / prof (a source or profession).
+function Sidebar:Row(o)
+    self.nRow = self.nRow + 1
+    local r = self.rows[self.nRow]
+    if not r then
+        r = look:CreateRow(self.content, {})
+        r.label:SetFont(STANDARD_TEXT_FONT, 13, ""); r.count:SetFont(STANDARD_TEXT_FONT, 12, "")
+        r.label:SetJustifyH("LEFT")
+        r.label:SetPoint("RIGHT", r.count, "LEFT", -6, 0)
+        r.mark = r:CreateTexture(nil, "OVERLAY")
+        r.sub = r:CreateFontString(nil, "OVERLAY", "HousemateMuted"); r.sub:SetPoint("BOTTOMLEFT", 9, 5)
+        local paint = r.Paint
+        function r:Paint() -- LiseUI puts the label at the left edge: move it past our icon
+            paint(self)
+            local y = (self.textY or 0) + (self.pressed and -1 or 0)
+            self.label:SetPoint("LEFT", self.textX or 9, y)
+            self.count:SetPoint("RIGHT", -8, y)
+            if self.stop and not self.active then self.count:SetTextColor(Theme.TextRGB(self.stop)) end
+            if self.dim and not self.active then self.label:SetTextColor(Theme.RGB(Theme.muted)) end
+            self.sub:SetTextColor(Theme.RGB(self.active and Theme.activeText or Theme.muted))
+        end
+        r.prog = CreateFrame("StatusBar", nil, r); r.prog:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); r.prog:SetMinMaxValues(0, 1)
+        r.prog:SetHeight(3); r.prog:SetPoint("BOTTOMLEFT", 9, 3); r.prog:SetPoint("BOTTOMRIGHT", -8, 3)
+        Theme.OnTheme(function() r.prog:SetStatusBarColor(unpack(Theme.accentRGB)) end)
+        local pbg = r.prog:CreateTexture(nil, "BACKGROUND"); pbg:SetAllPoints(); Theme.Solid(pbg, "track")
+        self.rows[self.nRow] = r
+    end
+    local x, y, mark, w = 9 + (o.indent or 0), o.sub and 7 or 0, r.mark, 0
+    mark:SetTexCoord(0, 1, 0, 1); mark:SetVertexColor(1, 1, 1)
+    if o.st and Theme.SetStatusIcon(mark, o.st, not o.on) then w = 15
+    elseif (o.src or o.prof) and Theme.SetSourceIcon(mark, o.src, o.prof) then w = 16
+    elseif o.atlas and Theme.HasAtlas(o.atlas) then mark:SetAtlas(o.atlas); w = 15
+    elseif o.art then mark:SetTexture(o.art); w = o.art == Theme.BOTH and 15 or 18
+    elseif o.tex then mark:SetTexture(o.tex); mark:SetTexCoord(0.07, 0.93, 0.07, 0.93); w = 18
+    elseif o.rgb then mark:SetColorTexture(o.rgb[1], o.rgb[2], o.rgb[3], 1); w = 8 end
+    mark:SetShown(w > 0)
+    if w > 0 then mark:SetSize(w, w); mark:ClearAllPoints(); mark:SetPoint("LEFT", x, y); x = x + w + 6 end
+    mark:SetAlpha(o.dim and 0.5 or 1)
+    r.textX, r.textY, r.dim = x, y, o.dim
+    r.label:SetText(o.text)
+    r.stop = o.total and Theme.CountColor(o.owned, o.total)
+    r:SetCount(o.fold or o.total and Theme.CountText(o.owned, o.total, "/") or o.count and Theme.Number(o.count) or "")
+    r:SetTooltip(o.tip, o.tipBody)
+    r.sub:SetText(o.sub or ""); r.sub:SetPoint("BOTTOMLEFT", x, 5)
+    r.prog:Hide()
+    r:SetScript("OnClick", o.onClick)
+    r:SetActive(o.on) -- also paints
+    return self:Place(r, o.sub and 42 or 27)
+end
+-- A collection bar under a row that was just added: owned / total.
+function Sidebar:Progress(r, ownedN, total)
+    if not total or total == 0 then return end
+    r:SetHeight(33); self.y = self.y + 6
+    r.stop = Theme.CountColor(ownedN or 0, total)
+    r:SetCount(Theme.CountText(ownedN or 0, total, "/")); r:Paint()
+    r.prog:SetValue((ownedN or 0) / total)
+    r.prog:Show()
 end
 
 -- Expansions: Blizzard's order (expansion level), a color each, and the
@@ -544,6 +708,17 @@ local function expKey(name)
 end
 Theme.ExpKey = expKey
 function Theme.ExpColor(name) local k = expKey(name); return k and Theme.EXP[k][2] or "8B93A0" end
+-- Housemate's own emblem per expansion (Media/exp_*.tga): the game has no matching set.
+local EXP_ART = { ["Classic"] = "classic", ["Burning Crusade"] = "bc", ["Wrath of the Lich King"] = "wrath", ["Cataclysm"] = "cata",
+    ["Mists of Pandaria"] = "mop", ["Warlords of Draenor"] = "wod", ["Legion"] = "legion", ["Battle for Azeroth"] = "bfa",
+    ["Shadowlands"] = "sl", ["Dragonflight"] = "df", ["The War Within"] = "tww", ["Midnight"] = "midnight" }
+Theme.EXP_ALL = Theme.MEDIA .. "exp_all"
+-- Neutral, or for both factions: half Alliance blue, half Horde red.
+Theme.BOTH = Theme.MEDIA .. "side_both"
+function Theme.ExpArt(name)
+    local k = expKey(name)
+    return k and EXP_ART[k] and (Theme.MEDIA .. "exp_" .. EXP_ART[k]) or nil
+end
 function Theme.ExpOrder(name) local k = expKey(name); return k and Theme.EXP[k][1] or 99 end
 function Theme.ExpLogo(name)
     local k = expKey(name)
@@ -559,13 +734,13 @@ end
 -- (.github/ISSUE_TEMPLATE in the repo).
 Theme.ISSUES = "https://github.com/lisestrasza-wow/housemate-addon/issues/new"
 local FORMS = {
-    item = { title = "Report a problem", file = "1-wrong-answer.yml", lead = "[Wrong answer] ", report = "report", answer = "right",
+    item = { title = "Report a Problem", file = "1-wrong-answer.yml", lead = "[Wrong answer] ", report = "report", answer = "right",
         ask = "What's wrong?", ask2 = "What's right? Tell us what you saw in game, and where.",
         hint = "Example: the vendor needs the achievement Lorewalking: Titans first",
         choices = { "It says I can get it, but I can't", "It says I can't get it, but I can",
             "Missing or wrong requirement (achievement, quest, reputation, endeavor)", "Wrong vendor, location or faction",
             "Wrong price", "Directions are wrong or incomplete", "Something else" } },
-    bug = { title = "Report an error", file = "2-bug.yml", lead = "[Bug] ", report = "errors", answer = "doing",
+    bug = { title = "Report an Error", file = "2-bug.yml", lead = "[Bug] ", report = "errors", answer = "doing",
         ask2 = "What were you doing? Which tab, what you clicked, and what happened.",
         hint = "Example: in Vendors, I clicked View in Catalog and the window closed" },
 }
@@ -592,44 +767,40 @@ function Theme.Report(kind, report, name)
     onlyPopup("reportFrame")
     local f = Theme.reportFrame
     if not f then
-        f = CreateFrame("Frame", "HousemateReport", UIParent)
-        Theme.Flat(f, Theme.card, Theme.accentRGB, 8)
-        f:SetSize(640, 600); f:SetPoint("CENTER"); f:SetFrameStrata("DIALOG"); f:EnableMouse(true); f:SetClampedToScreen(true)
-        f.title = f:CreateFontString(nil, "OVERLAY", "HousemateLarge"); f.title:SetPoint("TOPLEFT", 16, -14)
-        f.close = Theme.Button(f, "Close", 70); f.close:SetPoint("TOPRIGHT", -12, -12)
-        f.close:SetScript("OnClick", function() f:Hide() end)
+        f = look:CreateWindow({ name = "HousemateReport", title = "Report a Problem", icon = MEDIA .. "housemate_64",
+            width = 640, height = 600, strata = "DIALOG", escape = true })
+        f.title = f.header.title
+        f.title:SetJustifyH("LEFT"); f.title:SetPoint("RIGHT", f.close, "LEFT", -8, 0) -- a long decor name ends in "..."
         local function head() local h = f:CreateFontString(nil, "OVERLAY", "HousemateBold"); h:SetJustifyH("LEFT"); return h end
-        local function input(parent, tip)
-            local bg = CreateFrame("Frame", nil, parent); Theme.Flat(bg, Theme.panel, Theme.line, 6); bg:SetHeight(30)
-            local e = CreateFrame("EditBox", nil, bg)
-            e:SetFontObject("HousemateBody"); e:SetAutoFocus(false)
-            e:SetPoint("TOPLEFT", 8, 0); e:SetPoint("BOTTOMRIGHT", -8, 0)
-            e:SetScript("OnEscapePressed", function() f:Hide() end)
-            e.bg = bg
+        local function input()
+            local e = look:CreateField(f, { height = 30, onEscape = function() f:Hide() end })
+            e:SetFont(STANDARD_TEXT_FONT, 13, "")
             return e
         end
         f.ask = head()
         f.choice = {}
         for i = 1, 7 do
-            local b = CreateFrame("Button", nil, f); b:SetHeight(24); b:SetWidth(600)
-            b.dot = b:CreateTexture(nil, "OVERLAY"); b.dot:SetSize(10, 10); b.dot:SetPoint("LEFT", 6, 0)
-            b.fs = b:CreateFontString(nil, "OVERLAY", "HousemateBody"); b.fs:SetPoint("LEFT", 24, 0); b.fs:SetJustifyH("LEFT")
-            b:SetScript("OnClick", function() f.picked = i; f:Update() end)
-            b:SetScript("OnEnter", function() b.fs:SetTextColor(Theme.RGB(Theme.LINK)) end)
-            b:SetScript("OnLeave", function() f:Update() end)
+            local b = look:CreateRow(f, { width = 608, height = 24, onClick = function() f.picked = i; f:Update() end })
+            b.label:SetFont(STANDARD_TEXT_FONT, 13, "")
+            -- an empty box in front, filled when picked: it shows these are choices
+            local mark = CreateFrame("Frame", nil, b); mark:SetSize(14, 14); mark:SetPoint("LEFT", 9, 0)
+            Theme.Flat(mark, Theme.tile, Theme.line)
+            b.on = mark:CreateTexture(nil, "OVERLAY"); b.on:SetSize(6, 6); b.on:SetPoint("CENTER"); Theme.Solid(b.on, "activeLine")
+            local paint = b.Paint
+            function b:Paint() paint(self); self.label:SetPoint("LEFT", 31, self.pressed and -1 or 0) end
+            b:Paint()
             f.choice[i] = b
         end
         f.ask2 = head()
-        f.answer = input(f); f.answer:SetMaxLetters(400)
-        f.hint = f.answer:CreateFontString(nil, "OVERLAY", "HousemateMuted"); f.hint:SetPoint("LEFT", 2, 0)
-        f.answer:SetScript("OnTextChanged", function() f:Update() end)
+        f.answer = input(); f.answer:SetMaxLetters(400)
+        f.hint = look:CreateText(f.answer, 12, "text2"); f.hint:SetPoint("LEFT", 9, 0)
+        f.answer:HookScript("OnTextChanged", function() f:Update() end)
+        f.answer:HookScript("OnEditFocusGained", function(b) b:HighlightText(0, 0) end) -- typing adds to what you wrote
         f.linkHead = head()
-        f.url = input(f)
-        Theme.TextColor(f.url, "LINK")
-        f.url:SetScript("OnEditFocusGained", function(b) b:HighlightText() end)
-        f.url:SetScript("OnMouseUp", function(b) b:HighlightText() end)
-        f.url:SetScript("OnTextChanged", function(b, user) if user then b:SetText(f.link or ""); b:HighlightText() end end)
-        f.pick = Theme.Button(f, "Select link", 120, true)
+        f.url = input() -- selects itself when you click it
+        f.url:HookScript("OnMouseUp", function(b) b:HighlightText() end)
+        f.url:HookScript("OnTextChanged", function(b, user) if user then b:SetText(f.link or ""); b:HighlightText() end end)
+        f.pick = Theme.Button(f, "Select Link", 120, true)
         f.pick:SetScript("OnClick", function() f.url:SetFocus(); f.url:HighlightText(); f.tip:SetText("Now press Ctrl+C") end)
         f.tip = f:CreateFontString(nil, "OVERLAY", "HousemateMuted")
         local function copied(_, key)
@@ -649,11 +820,7 @@ function Theme.Report(kind, report, name)
         function f:Update()
             local F = FORMS[self.kind]
             for i, b in ipairs(self.choice) do
-                local on = self.picked == i
-                local dot = on and Theme.accentRGB or Theme.control
-                b.dot:SetColorTexture(dot[1], dot[2], dot[3], 1)
-                b.dot:SetSize(on and 12 or 8, on and 12 or 8)
-                b.fs:SetTextColor(Theme.RGB(on and Theme.text or Theme.muted))
+                b:SetActive(self.picked == i); b.on:SetShown(self.picked == i)
             end
             local said = strtrim(self.answer:GetText() or "")
             self.hint:SetShown((self.answer:GetText() or "") == "")
@@ -666,7 +833,6 @@ function Theme.Report(kind, report, name)
             self.box:SetText(full)
             self.tip:SetText("")
         end
-        tinsert(UISpecialFrames, "HousemateReport")
         Theme.reportFrame = f
     end
     local F = FORMS[kind]
@@ -684,16 +850,16 @@ function Theme.Report(kind, report, name)
     for i, b in ipairs(f.choice) do
         local c = F.choices and F.choices[i]
         b:SetShown(c ~= nil)
-        if c then b.fs:SetText(c); put(b, 24) end
+        if c then b.label:SetText(c); put(b, 25) end
     end
     if F.choices then y = y + 8 end
     numbered(f.ask2, F.ask2); put(f.ask2, 22)
-    f.answer.bg:SetWidth(608); put(f.answer.bg, 42)
+    f.answer:SetWidth(608); put(f.answer, 42)
     f.hint:SetText(F.hint)
     numbered(f.linkHead, "Copy this link and paste it in your browser"); put(f.linkHead, 22)
-    f.url.bg:SetWidth(480)
+    f.url:SetWidth(480)
     f.pick:ClearAllPoints(); f.pick:SetPoint("TOPLEFT", f, "TOPLEFT", 504, -y)
-    put(f.url.bg, 36)
+    put(f.url, 36)
     put(f.tip, 20)
     put(f.after, math.max(20, f.after:GetStringHeight() + 10))
     put(f.sub, math.max(20, f.sub:GetStringHeight() + 8))

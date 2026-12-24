@@ -115,9 +115,14 @@ function Characters:Snapshot(parts)
         end
     end
     if want("items") then
+        rec.inWarbandBank = {} -- how many of rec.items every character shares
         for _, id in ipairs(I.items or {}) do
             local n = call(g.itemCount, id)
-            if n then note("item", id, n); rec.items[id] = n end
+            if n then
+                note("item", id, n); rec.items[id] = n
+                local own = call(g.itemCountOwn, id)
+                if own and own < n then rec.inWarbandBank[id] = n - own end
+            end
         end
     end
     if want("quests") and I.quests and #I.quests > 0 then
@@ -225,6 +230,37 @@ function Characters:Others(kind, id)
         return a > b
     end)
     return out
+end
+
+-- How much all your characters have together of a currency or an item, or gold.
+-- Returns the total and who has what, highest first: { { name, value }, ... }.
+-- No list when the whole warband shares one amount.
+function Characters:Total(kind, id, chars)
+    local g, out, total = self.g, {}, 0
+    local function add(name, value)
+        if value and value > 0 then out[#out + 1] = { name = name, value = value }; total = total + value end
+    end
+    if kind == "currency" then
+        local c = call(g.currency, id)
+        if c and c.isAccountWide then return c.quantity or 0, nil end
+        add((call(g.who) or {}).name, c and c.quantity)
+        for _, o in ipairs(self:Others(kind, id) or {}) do add((o.name or ""):gsub("%-.*$", ""), o.value) end
+    elseif kind == "item" then
+        -- the warband bank is in every character's count: count it once
+        local shared = math.max(0, (call(g.itemCount, id) or 0) - (call(g.itemCountOwn, id) or 0))
+        for _, c in ipairs(chars) do
+            local n, rec = c.snap.itemCount(id) or 0, self.db[c.key]
+            local bank = shared
+            if not c.isMe and rec and rec.inWarbandBank then bank = rec.inWarbandBank[id] or 0 end
+            add(c.name, n - bank)
+        end
+        add("Warband Bank", shared)
+    else
+        for _, c in ipairs(chars) do add(c.name, c.snap.money) end
+        add("Warband Bank", call(g.warbandMoney))
+    end
+    table.sort(out, function(a, b) return a.value > b.value end)
+    return total, out
 end
 
 -- Every known character as an Evaluator snapshot: the current one live, the

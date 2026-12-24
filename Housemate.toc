@@ -1,7 +1,7 @@
 ## Interface: 120107
 ## Title: Housemate
 ## Notes: Test build. /housemate or /hmate opens the window.
-## Version: 0.19.0-dev
+## Version: 0.24.3-dev
 ## Author: Miriam
 ## IconTexture: Interface\AddOns\Housemate\Media\housemate_64
 ## AddonCompartmentFunc: Housemate_OnAddonCompartmentClick

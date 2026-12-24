@@ -13,7 +13,7 @@ local show = nil  -- nil = all, or a status key (same as Catalog)
 local factions = {} -- none picked = all (same as Catalog)
 local eventFilter = {}
 local localExp = {} -- "World events" and "Other" (not Blizzard expansions) are local to this tab
-local collapsedSide = {}
+local openSide = {} -- [section] = true while unfolded; only Status starts open
 
 -- Expansion picks are shared with the Catalog tab (Blizzard's Expansion tags).
 local function norm(n) return (n or ""):lower():gsub("^the ", "") end
@@ -142,8 +142,7 @@ function VendorsView.Create(parent, tabsFrame)
     local side = CreateFrame("Frame", nil, sideScroll)
     side:SetSize(SIDE_W - 30, 10)
     sideScroll:SetScrollChild(side)
-    self.side = side
-    self.sideRows = {}
+    self.sidebar = T.Sidebar(side)
     local line = f:CreateTexture(nil, "ARTWORK"); T.Solid(line, "line"); line:SetWidth(1)
     line:SetPoint("TOPLEFT", SIDE_W, 0); line:SetPoint("BOTTOMLEFT", SIDE_W, 8)
 
@@ -153,13 +152,15 @@ function VendorsView.Create(parent, tabsFrame)
     det:SetPoint("TOPRIGHT", -10, -10); det:SetPoint("BOTTOMRIGHT", -10, 12); det:SetWidth(DETAIL_W)
     self.det = det
     det.name = det:CreateFontString(nil, "OVERLAY", "HousemateLarge"); det.name:SetPoint("TOPLEFT", 14, -14)
+    det.name:SetWidth(DETAIL_W - 28 - 58); det.name:SetJustifyH("LEFT") -- a long name wraps before the Copy button
     det.sub = det:CreateFontString(nil, "OVERLAY", "HousemateSmall"); det.sub:SetPoint("TOPLEFT", det.name, "BOTTOMLEFT", 0, -4); T.TextColor(det.sub, "muted")
+    det.sub:SetWidth(DETAIL_W - 28 - 58); det.sub:SetJustifyH("LEFT")
     det.where = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.where:SetPoint("TOPLEFT", det.sub, "BOTTOMLEFT", 0, -10)
     det.where:SetJustifyH("LEFT"); det.where:SetWidth(DETAIL_W - 90)
     det.copyName = T.CopyButton(det); det.copyName:SetPoint("TOPRIGHT", -14, -16)
     det.copyWhere = T.CopyButton(det); det.copyWhere:SetPoint("TOPRIGHT", det.copyName, "BOTTOMRIGHT", 0, -32)
     det.line = T.Divider(det); det.line:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", 0, -18); det.line:SetPoint("RIGHT", det, "RIGHT", -14, 0)
-    det.dirLabel = det:CreateFontString(nil, "OVERLAY", "HousemateTag"); det.dirLabel:SetPoint("TOPLEFT", det.line, "BOTTOMLEFT", 0, -8)
+    det.dirLabel = det:CreateFontString(nil, "OVERLAY", "HousemateBold"); det.dirLabel:SetPoint("TOPLEFT", det.line, "BOTTOMLEFT", 0, -8)
     T.TextColor(det.dirLabel, "label")
     det.dir = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.dir:SetPoint("TOPLEFT", det.dirLabel, "BOTTOMLEFT", 0, -6)
     det.dir:SetWidth(DETAIL_W - 28); det.dir:SetJustifyH("LEFT"); det.dir:SetSpacing(4)
@@ -168,16 +169,16 @@ function VendorsView.Create(parent, tabsFrame)
     det.view = T.Button(det, "View in Catalog", 128, true) -- the main action, under the picture
     det.view:SetPoint("TOPLEFT", det.preview, "BOTTOMLEFT", 0, -8); det.view:SetPoint("TOPRIGHT", det.preview, "BOTTOMRIGHT", 0, -8)
     det.view:SetScript("OnClick", function() if self.previewEntry then ns.Browser.Reveal(self.previewEntry) end end)
-    det.label = det:CreateFontString(nil, "OVERLAY", "HousemateTag"); det.label:SetPoint("TOPLEFT", det.view, "BOTTOMLEFT", 0, -12)
-    det.label:SetText("DECOR SOLD HERE"); T.TextColor(det.label, "label")
+    det.label = det:CreateFontString(nil, "OVERLAY", "HousemateBold"); det.label:SetPoint("TOPLEFT", det.view, "BOTTOMLEFT", 0, -12)
+    det.label:SetText("Decor Sold Here"); T.TextColor(det.label, "label")
     local scroll = CreateFrame("ScrollFrame", nil, det, "ScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", det.label, "BOTTOMLEFT", 0, -6)
     scroll:SetPoint("BOTTOMRIGHT", -26, 52)
     det.list = CreateFrame("Frame", nil, scroll); det.list:SetSize(DETAIL_W - 50, 10)
     scroll:SetScrollChild(det.list)
     det.rows = {}
-    det.wish = T.Button(det, "Add missing to wishlist", 190); det.wish:SetPoint("BOTTOMLEFT", 14, 14)
-    det.track = T.Button(det, "Pin vendor", 120); det.track:SetPoint("LEFT", det.wish, "RIGHT", 8, 0)
+    det.later = T.Button(det, "Save Missing for Later", 190); det.later:SetPoint("BOTTOMLEFT", 14, 14)
+    det.track = T.Button(det, "Pin Vendor", 120); det.track:SetPoint("LEFT", det.later, "RIGHT", 8, 0)
 
     -- middle: grouped cards
     local mid = CreateFrame("Frame", nil, f)
@@ -193,7 +194,7 @@ function VendorsView.Create(parent, tabsFrame)
     bar:SetPoint("TOPLEFT", box, "TOPRIGHT", 6, 0); bar:SetPoint("BOTTOMLEFT", box, "BOTTOMRIGHT", 6, 0)
     local view = CreateScrollBoxListLinearView()
     view:SetElementExtentCalculator(function(_, d)
-        if d.kind == "exp" then return 34 elseif d.kind == "zone" then return 24 end
+        if d.kind == "exp" then return T.EXP_BANNER_H + 10 elseif d.kind == "zone" then return 26 end
         return CARD_H + GAP
     end)
     view:SetElementInitializer("Frame", function(row, d) self:InitRow(row, d) end)
@@ -222,6 +223,7 @@ local function card(row, i)
     c.fac = c:CreateTexture(nil, "OVERLAY"); c.fac:SetSize(16, 16); c.fac:SetPoint("TOPLEFT", 10, -10)
     c.name = c:CreateFontString(nil, "OVERLAY", "HousemateBold"); c.name:SetPoint("LEFT", c.fac, "RIGHT", 6, 0)
     c.owned = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.owned:SetPoint("TOPRIGHT", -10, -12)
+    c.name:SetPoint("RIGHT", c.owned, "LEFT", -8, 0); c.name:SetJustifyH("LEFT"); c.name:SetWordWrap(false) -- the details have it in full
     c.thumbs = {}
     for t = 1, 8 do
         local th = c:CreateTexture(nil, "ARTWORK"); th:SetSize(THUMB, THUMB)
@@ -231,7 +233,7 @@ local function card(row, i)
     end
     c.pill = T.Pill(c); c.pill:SetPoint("BOTTOMLEFT", 12, 20)
     c.pillSub = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.pillSub:SetPoint("LEFT", c.pill, "RIGHT", 8, 0)
-    c.pillSub:SetPoint("RIGHT", c, "RIGHT", -10, 0); c.pillSub:SetJustifyH("LEFT"); c.pillSub:SetWordWrap(false)
+    c.pillSub:SetPoint("RIGHT", c, "BOTTOMRIGHT", -10, 31); c.pillSub:SetJustifyH("LEFT"); c.pillSub:SetWordWrap(false)
     c.bar = T.Bar(c, 4); c.bar:SetPoint("BOTTOMLEFT", 10, 8); c.bar:SetPoint("BOTTOMRIGHT", -10, 8)
     c:SetScript("OnEnter", function(s)
         if not (s.v and VendorsView.selected == s.v) then T.Ring(s, T.hover) end
@@ -249,31 +251,21 @@ end
 function VendorsView:InitRow(row, d)
     if not row.label then
         row.label = row:CreateFontString(nil, "OVERLAY", "HousemateBold")
-        row.count = row:CreateFontString(nil, "OVERLAY", "HousemateMuted")
-        row.line = T.Divider(row)
     end
-    row.label:Hide(); row.count:Hide(); row.line:Hide()
-    if row.logo then row.logo:Hide() end -- rows are reused: a header can become a row of cards
+    row.label:Hide()
+    if row.banner then row.banner:Hide() end -- rows are reused: a header can become a row of cards
     for _, c in ipairs(row.cards or {}) do c:Hide() end
     if d.kind == "exp" then
-        row.logo = row.logo or row:CreateTexture(nil, "ARTWORK")
-        local logo = T.ExpLogo(d.text)
-        local x = 2
-        if logo then
-            row.logo:SetTexture(logo); row.logo:SetSize(64, 32); row.logo:ClearAllPoints(); row.logo:SetPoint("BOTTOMLEFT", 0, 2); row.logo:Show(); x = 70
-        else row.logo:Hide() end
-        row.label:SetFontObject("HousemateBold"); row.label:ClearAllPoints(); row.label:SetPoint("BOTTOMLEFT", x, 8)
-        row.label:SetText(d.text:upper()); row.label:SetTextColor(T.RGB(T.text)); row.label:Show()
-        row.count:ClearAllPoints(); row.count:SetPoint("BOTTOMRIGHT", -4, 9); row.count:SetText(d.count); row.count:Show()
-        row.line:ClearAllPoints(); row.line:SetPoint("BOTTOMLEFT", 0, 2); row.line:SetPoint("BOTTOMRIGHT", 0, 2); row.line:Show()
+        T.ExpBanner(row, d.text, d.count, d.decor)
         return
     end
     if d.kind == "zone" then
-        row.label:SetFontObject("HousemateBody"); row.label:ClearAllPoints(); row.label:SetPoint("BOTTOMLEFT", 2, 4)
-        row.label:SetText(d.text); row.label:SetTextColor(T.RGB(T.text)); row.label:Show()
+        row.label:SetFontObject("HousemateBold"); row.label:ClearAllPoints(); row.label:SetPoint("BOTTOMLEFT", 2, 6)
+        row.label:SetText(d.text); row.label:SetTextColor(T.RGB(T.label)); row.label:Show()
         return
     end
     local w = (self.mid:GetWidth() - GAP) / 2
+    if d.alone and #d.items == 1 then w = self.mid:GetWidth() end -- the only vendor in its zone
     for i, v in ipairs(d.items) do
         local c = card(row, i)
         c.v = v
@@ -283,7 +275,7 @@ function VendorsView:InitRow(row, d)
         elseif v.note and ns.Events.Requirement(v.note) and T.HasAtlas(T.ATLAS.clock) then c.fac:SetAtlas(T.ATLAS.clock); c.fac:Show()
         else T.SetSourceIcon(c.fac, "vendor") end
         c.name:SetText(v.name)
-        c.owned:SetText(T.Number(ownedN) .. " / " .. T.Number(total) .. " collected")
+        c.owned:SetText(T.CountText(ownedN, total) .. " collected"); c.owned:SetTextColor(T.TextRGB(T.CountColor(ownedN, total)))
         for t = 1, 8 do
             local th, entry = c.thumbs[t], v.items[t]
             if entry and 12 + t * (THUMB + 6) < w - 6 then
@@ -319,102 +311,57 @@ end
 ---------------------------------------------------------------------------
 -- Filters (left)
 ---------------------------------------------------------------------------
-function VendorsView:Row(i)
-    local r = self.sideRows[i]
-    if not r then
-        r = CreateFrame("Button", nil, self.side)
-        r:SetHeight(28)
-        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); T.Solid(r.bg, "active")
-        r.bar = r:CreateTexture(nil, "ARTWORK"); r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(2)
-        T.Solid(r.bar, "activeLine")
-        r.dot = r:CreateTexture(nil, "OVERLAY"); r.dot:SetSize(8, 8); r.dot:SetPoint("LEFT", 6, 0)
-        r.label = r:CreateFontString(nil, "OVERLAY", "HousemateBody"); r.label:SetJustifyH("LEFT")
-        r.count = r:CreateFontString(nil, "OVERLAY", "HousemateMuted"); r.count:SetPoint("RIGHT", -6, 0)
-        r.line = T.Divider(r); r.line:SetPoint("BOTTOMLEFT", 0, 1); r.line:SetPoint("BOTTOMRIGHT", 0, 1)
-        self.sideRows[i] = r
-    end
-    r:Show()
-    return r
-end
-
 function VendorsView:BuildSide(counts, exps)
-    for _, r in ipairs(self.sideRows) do r:Hide() end
-    local i, y = 0, 4
-    local function row(text, count, on, dot, header, onClick)
-        i = i + 1
-        local r = self:Row(i)
-        r:ClearAllPoints(); r:SetPoint("TOPLEFT", self.side, "TOPLEFT", 0, -y); r:SetPoint("RIGHT", self.side, "RIGHT")
-        r:SetHeight(28); if r.sub then r.sub:Hide() end; r.dot:SetSize(8, 8)
-        y = y + 28
-        r.line:SetShown(header == true)
-        if on then r.bg:Show(); r.bar:Show() else r.bg:Hide(); r.bar:Hide() end
-        r.label:ClearAllPoints()
-        if type(dot) == "string" and T.SetStatusIcon(r.dot, dot, not on) then r.dot:SetSize(15, 15); r.label:SetPoint("LEFT", 26, 0)
-        elseif type(dot) == "table" then r.dot:SetColorTexture(dot[1], dot[2], dot[3], 1); r.dot:Show(); r.label:SetPoint("LEFT", 20, 0)
-        else r.dot:Hide(); r.label:SetPoint("LEFT", 6, 0) end
-        r.label:SetPoint("RIGHT", -40, 0)
-        r.count:SetTextColor(T.RGB(on and T.activeText or T.muted))
-        if header then
-            r.label:SetFontObject("HousemateTag"); r.label:SetText(text:upper()); r.label:SetTextColor(T.RGB(T.label))
-            if text == "Status" then r.count:SetText(""); r:SetScript("OnClick", nil); collapsedSide[text] = nil -- always open, like Catalog
-            else
-                r.count:SetText(collapsedSide[text] and "+" or "–")
-                r:SetScript("OnClick", function() collapsedSide[text] = not collapsedSide[text]; self:Refresh(self.query) end)
-            end
-            return not collapsedSide[text]
-        else r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and T.activeText or T.text))
-        end
-        r.count:SetText(count and T.Number(count) or "")
-        r:SetScript("OnClick", onClick)
+    local side = self.sidebar
+    local function refresh() self:Refresh(self.query) end
+    -- true while the section is open
+    local function header(text)
+        side:Header(text, not openSide[text], function() openSide[text] = not openSide[text]; refresh() end)
+        return openSide[text]
     end
-    local function gapY(h) y = y + (h or 10) end
-    row("Status", nil, false, nil, true)
-    row("All vendors", counts.all, show == nil, nil, false, function() show = nil; self:Refresh(self.query) end)
-    row("Collected", counts.collected, show == "collected", "collected", false, function() show = "collected"; self:Refresh(self.query) end)
-    do
-        local r = self.sideRows[i]
-        r.line:Show()
-    end
-    gapY(4)
+    local function status(key) return function() show = key; refresh() end end
+    side:Begin()
+    side:Header("Status")
+    side:Row({ text = "All Vendors", count = counts.all, on = show == nil, onClick = status(nil) })
+    side:Row({ text = "Collected", count = counts.collected, on = show == "collected", st = "collected", onClick = status("collected") })
+    side:Line()
     for _, k in ipairs(T.STATUS_ORDER) do
-        local s2 = T.STATUS[k]
-        row(s2.label, counts[k], show == k, k, false, function() show = k; self:Refresh(self.query) end)
+        side:Row({ text = T.STATUS[k].label, count = counts[k], on = show == k, st = k, onClick = status(k) })
     end
-    gapY()
-    local open = row("Faction", nil, false, nil, true)
-    for _, fa in ipairs(open and { "Alliance", "Horde", "Neutral" } or {}) do
-        row(fa, counts["f" .. fa] or 0, factions[fa] == true, nil, false, function() factions[fa] = (not factions[fa]) or nil; self:Refresh(self.query) end)
-        local r = self.sideRows[i]
-        if fa ~= "Neutral" and T.HasAtlas(T.ATLAS[fa] or "") then r.dot:SetAtlas(T.ATLAS[fa]); r.dot:SetVertexColor(1, 1, 1); r.dot:SetSize(16, 16); r.dot:Show(); r.label:ClearAllPoints(); r.label:SetPoint("LEFT", 26, 0); r.label:SetPoint("RIGHT", -40, 0) end
+    side:Gap()
+    if header("Faction") then
+        for _, fa in ipairs({ "Alliance", "Horde", "Neutral" }) do
+            side:Row({ text = fa, count = counts["f" .. fa] or 0, on = factions[fa] == true, atlas = T.ATLAS[fa], art = fa == "Neutral" and T.BOTH or nil,
+                onClick = function() factions[fa] = (not factions[fa]) or nil; refresh() end })
+        end
     end
-    gapY()
+    side:Gap()
     -- only events on now: picking one shows its vendors
     local onNow = {}
     for _, ev in ipairs(self.events or {}) do if ev.on then onNow[#onNow + 1] = ev end end
-    open = #onNow > 0 and row("Events on now", nil, false, nil, true)
-    for _, ev in ipairs(open and onNow or {}) do
-        local when = ev.ends and ("until " .. ns.Events.FormatTime(ev.ends)) or "on now"
-        row(ev.label, ev.n, eventFilter[ev.label] == true, { T.RGB(ev.on and "good" or "B9AEF5") }, false, function()
-            eventFilter[ev.label] = (not eventFilter[ev.label]) or nil; self:Refresh(self.query) end)
-        local r = self.sideRows[i]
-        r.label:SetWordWrap(false)
-        r.sub = r.sub or r:CreateFontString(nil, "OVERLAY", "HousemateMuted")
-        r.sub:ClearAllPoints(); r.sub:SetPoint("TOPLEFT", r.label, "BOTTOMLEFT", 0, -1); r.sub:SetText(when); r.sub:Show()
-        r:SetHeight(38); y = y + 16
-    end
-    if open then
+    if #onNow > 0 and header("Events On Now") then
+        for _, ev in ipairs(onNow) do
+            side:Row({ text = ev.label, count = ev.n, on = eventFilter[ev.label] == true, rgb = { T.RGB("good") },
+                sub = ev.ends and ("until " .. ns.Events.FormatTime(ev.ends)) or "on now",
+                onClick = function() eventFilter[ev.label] = (not eventFilter[ev.label]) or nil; refresh() end })
+        end
         local realm = ns.Events.UseRealmTime()
-        local function pick(v) return function() ns.Events.UseRealmTime(v); self:Refresh(self.query) end end
-        row("Local time", nil, not realm, nil, false, pick(false))
-        row("Realm time", nil, realm, nil, false, pick(true))
+        local function clock(v) return function() ns.Events.UseRealmTime(v); refresh() end end
+        side:Row({ text = "Local Time", on = not realm, onClick = clock(false) })
+        side:Row({ text = "Realm Time", on = realm, onClick = clock(true) })
     end
-    gapY()
-    open = row("Expansion", nil, false, nil, true)
-    for _, e in ipairs(open and exps or {}) do
-        -- each expansion keeps its own color
-        row(e.name, e.n, expIsOn(e.name), nil, false, function() expToggle(e.name); self:Refresh(self.query) end)
+    side:Gap()
+    if header("Expansion") then
+        local function tip(n, d) return n .. (n == 1 and " vendor" or " vendors") .. "\n" .. T.Number(d.owned) .. " of " .. T.Number(d.total) .. " decor collected" end
+        local n = 0
+        for _, e in ipairs(exps) do n = n + e.n end
+        side:Row({ text = "All Expansions", owned = exps.all.owned or 0, total = exps.all.total or 0, tip = "All Expansions", tipBody = tip(n, exps.all), on = not expPicked(), art = T.EXP_ALL,
+            onClick = function() localExp = {}; ns.Browser.filters.Expansion = {}; refresh() end })
+        for _, e in ipairs(exps) do
+            side:Row({ text = e.name, owned = e.decor.owned, total = e.decor.total, tip = e.name, tipBody = tip(e.n, e.decor), art = T.ExpArt(e.name), on = expIsOn(e.name), onClick = function() expToggle(e.name); refresh() end })
+        end
     end
-    self.side:SetHeight(y + 10)
+    side:Finish()
 end
 
 ---------------------------------------------------------------------------
@@ -425,7 +372,7 @@ function VendorsView:ShowVendor(v)
     for _, r in ipairs(det.rows) do r:Hide() end
     if not v then
         det.name:SetText("Pick a vendor"); det.sub:SetText(""); det.where:SetText("")
-        det.wish:Hide(); det.track:Hide(); det.copyName:Hide(); det.copyWhere:Hide()
+        det.later:Hide(); det.track:Hide(); det.copyName:Hide(); det.copyWhere:Hide()
         det.dirLabel:Hide(); det.dir:Hide(); det.preview:ShowItem(nil); det.preview:Hide(); det.view:Hide(); det.label:Hide()
         return
     end
@@ -467,7 +414,7 @@ function VendorsView:ShowVendor(v)
     local to = ns.Directions and ns.Directions.ForOffer({ kind = "vendor", name = v.name, zones = { v.zone }, faction = v.faction })
     local steps = to and to.steps or {}
     if #steps > 0 then
-        det.dirLabel:SetText("DIRECTIONS · " .. (to.faction or UnitName("player") or ""))
+        det.dirLabel:SetText("Directions · " .. (to.faction or UnitName("player") or ""))
         det.dir:SetText(table.concat(ns.Directions.Lines(steps), "\n"))
         det.dirLabel:Show(); det.dir:Show()
         det.preview:SetPoint("TOP", det.dir, "BOTTOM", 0, -14)
@@ -513,12 +460,12 @@ function VendorsView:ShowVendor(v)
         r:Show()
     end
     det.list:SetHeight(y + 4)
-    det.wish:Show()
-    det.wish:SetLabel(#missing > 0 and ("Add " .. #missing .. " missing to wishlist") or "All collected")
-    det.wish:SetScript("OnClick", function()
-        ns.App.AddToWishlist(missing)
-        det.wish:SetLabel("Added to wishlist")
-    end)
+    det.later:Show()
+    local unsaved = {}
+    for _, id in ipairs(missing) do if not ns.App.later[id] then unsaved[#unsaved + 1] = id end end
+    det.later:SetText(#missing == 0 and "All Collected" or #unsaved == 0 and "Saved for Later" or "Save " .. #unsaved .. " Missing for Later")
+    det.later:SetUsable(#unsaved > 0)
+    det.later:SetScript("OnClick", function() ns.App.AddToLater(unsaved) end)
     if to and to.spot then
         det.track:Show()
         det.track:SetScript("OnClick", function() ns.Directions.Track(to.spot, to.name) end)
@@ -540,7 +487,7 @@ function VendorsView:Refresh(query)
     local q = self.query
     local counts = { collected = 0, canNow = 0, close = 0, cantYet = 0, others = 0, all = 0, fAlliance = 0, fHorde = 0, fNeutral = 0 }
     local evs, evIndex = {}, {}
-    local expN = {}
+    local expN, expDecor, allDecor = {}, {}, { owned = 0, total = 0 }
     local visible = {}
     for _, v in ipairs(vendors) do
         local fname = v.faction or "Neutral"
@@ -567,12 +514,14 @@ function VendorsView:Refresh(query)
             local okShow = show == nil or show == st
             if okShow then
                 expN[v.exp] = (expN[v.exp] or 0) + 1
+                expDecor[v.exp] = expDecor[v.exp] or {}
+                for _, entry in ipairs(v.items) do T.Tally(expDecor[v.exp], entry); T.Tally(allDecor, entry) end
                 if not expPicked() or expIsOn(v.exp) then visible[#visible + 1] = v end
             end
         end
     end
-    local exps = {}
-    for name, n in pairs(expN) do exps[#exps + 1] = { name = name, n = n } end
+    local exps = { all = allDecor }
+    for name, n in pairs(expN) do exps[#exps + 1] = { name = name, n = n, decor = expDecor[name] } end
     table.sort(exps, function(a, b) return T.ExpOrder(a.name) < T.ExpOrder(b.name) or (T.ExpOrder(a.name) == T.ExpOrder(b.name) and a.name < b.name) end)
     table.sort(evs, function(a, b)
         local ao, bo = a.on and 1 or 0, b.on and 1 or 0
@@ -585,13 +534,13 @@ function VendorsView:Refresh(query)
     local picks = {}
     if show then picks[#picks + 1] = { text = T.STATUS[show].label, st = show, off = function() show = nil end } end
     for _, fa in ipairs({ "Alliance", "Horde", "Neutral" }) do
-        if factions[fa] then picks[#picks + 1] = { text = fa, atlas = T.ATLAS[fa], off = function() factions[fa] = nil end } end
+        if factions[fa] then picks[#picks + 1] = { text = fa, atlas = T.ATLAS[fa], art = fa == "Neutral" and T.BOTH or nil, off = function() factions[fa] = nil end } end
     end
     for label in pairs(eventFilter) do picks[#picks + 1] = { text = label, off = function() eventFilter[label] = nil end } end
     for id in pairs(ns.Browser.filters.Expansion or {}) do
         local nm
         for _, t in pairs(ns.Browser.expansionGroup and ns.Browser.expansionGroup.tags or {}) do if t.tagID == id then nm = t.tagName end end
-        picks[#picks + 1] = { text = nm or "", off = function() ns.Browser.filters.Expansion[id] = nil end }
+        picks[#picks + 1] = { text = nm or "", art = T.ExpArt(nm), off = function() ns.Browser.filters.Expansion[id] = nil end }
     end
     for name in pairs(localExp) do picks[#picks + 1] = { text = name, off = function() localExp[name] = nil end } end
     T.FilterChips(self.chipBar, picks, function()
@@ -614,7 +563,7 @@ function VendorsView:Refresh(query)
     for _, v in ipairs(visible) do expCount[v.exp] = (expCount[v.exp] or 0) + 1 end
     for _, v in ipairs(visible) do
         if v.exp ~= lastExp then
-            rows[#rows + 1] = { kind = "exp", text = v.exp, count = expCount[v.exp] .. (expCount[v.exp] == 1 and " vendor" or " vendors") }
+            rows[#rows + 1] = { kind = "exp", text = v.exp, count = expCount[v.exp] .. (expCount[v.exp] == 1 and " vendor" or " vendors"), decor = expDecor[v.exp] }
             lastExp, lastZone, pair = v.exp, nil, nil
         end
         if v.zone ~= lastZone then
@@ -622,7 +571,7 @@ function VendorsView:Refresh(query)
             lastZone, pair = v.zone, nil
         end
         if pair and #pair.items < 2 then pair.items[2] = v
-        else pair = { kind = "cards", items = { v } }; rows[#rows + 1] = pair end
+        else pair = { kind = "cards", items = { v }, alone = pair == nil }; rows[#rows + 1] = pair end
     end
     self.box:SetDataProvider(CreateDataProvider(rows), ScrollBoxConstants.RetainScrollPosition)
     if VendorsView.pendingKey then

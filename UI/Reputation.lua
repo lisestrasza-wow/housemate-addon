@@ -12,7 +12,7 @@ ns.RepView = RepView
 local SIDE_W, DETAIL_W, CARD_H, GAP, THUMB = 240, 400, 124, 12, 40
 local show = nil                                    -- nil = all, or a status key
 local types, factions = {}, {} -- none picked = all (same as Catalog)
-local collapsedSide = {}
+local openSide = {} -- [section] = true while unfolded; only Status starts open
 
 ---------------------------------------------------------------------------
 -- Data: every decor-gating faction, with its decor by level
@@ -247,7 +247,7 @@ function RepView.Create(parent, tabsFrame)
     local side = CreateFrame("Frame", nil, sideScroll)
     side:SetSize(SIDE_W - 30, 10)
     sideScroll:SetScrollChild(side)
-    self.side, self.sideRows = side, {}
+    self.sidebar = T.Sidebar(side)
     local line = f:CreateTexture(nil, "ARTWORK"); T.Solid(line, "line"); line:SetWidth(1)
     line:SetPoint("TOPLEFT", SIDE_W, 0); line:SetPoint("BOTTOMLEFT", SIDE_W, 8)
 
@@ -265,8 +265,8 @@ function RepView.Create(parent, tabsFrame)
     det.view = T.Button(det.content, "View in Catalog", 128, true) -- the main action, under the picture
     det.view:SetPoint("TOPLEFT", det.preview, "BOTTOMLEFT", 0, -8); det.view:SetPoint("TOPRIGHT", det.preview, "BOTTOMRIGHT", 0, -8)
     det.view:SetScript("OnClick", function() if self.previewEntry then ns.Browser.Reveal(self.previewEntry) end end)
-    det.wish = T.Button(det, "Add missing to wishlist", 190); det.wish:SetPoint("BOTTOMLEFT", 14, 14)
-    det.vendor = T.Button(det, "Show vendor", 120); det.vendor:SetPoint("LEFT", det.wish, "RIGHT", 8, 0)
+    det.later = T.Button(det, "Save Missing for Later", 190); det.later:SetPoint("BOTTOMLEFT", 14, 14)
+    det.vendor = T.Button(det, "Show Vendor", 120); det.vendor:SetPoint("LEFT", det.later, "RIGHT", 8, 0)
     det.pin = T.Button(det, "Pin", 46); det.pin:SetPoint("LEFT", det.vendor, "RIGHT", 8, 0)
 
     -- middle: cards
@@ -281,7 +281,7 @@ function RepView.Create(parent, tabsFrame)
     local bar = CreateFrame("EventFrame", nil, f, "MinimalScrollBar")
     bar:SetPoint("TOPLEFT", box, "TOPRIGHT", 6, 0); bar:SetPoint("BOTTOMLEFT", box, "BOTTOMRIGHT", 6, 0)
     local view = CreateScrollBoxListLinearView()
-    view:SetElementExtentCalculator(function(_, d) return d.kind == "exp" and 34 or (CARD_H + GAP) end)
+    view:SetElementExtentCalculator(function(_, d) return d.kind == "exp" and T.EXP_BANNER_H + 10 or (CARD_H + GAP) end)
     view:SetElementInitializer("Frame", function(row, d) self:InitRow(row, d) end)
     ScrollUtil.InitScrollBoxListWithScrollBar(box, bar, view)
     self.box = box
@@ -304,9 +304,9 @@ local function card(row, i)
     c.pct = c:CreateFontString(nil, "OVERLAY", "HousemateBold"); c.pct:SetPoint("TOPRIGHT", -10, -38)
     c.line:SetPoint("RIGHT", c.pct, "LEFT", -8, 0); c.line:SetWordWrap(false)
     c.bar = T.Bar(c, 6); c.bar:SetPoint("TOPLEFT", 12, -60); c.bar:SetPoint("TOPRIGHT", -10, -60)
-    c.pill = T.Pill(c); c.pill:SetPoint("BOTTOMLEFT", 12, 14)
-    c.sub = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.sub:SetPoint("LEFT", c.pill, "RIGHT", 8, 0)
-    c.sub:SetPoint("RIGHT", c, "RIGHT", -10, 0); c.sub:SetJustifyH("LEFT"); c.sub:SetWordWrap(false)
+    c.pill = T.Pill(c); c.pill:SetPoint("BOTTOMLEFT", 12, 10)
+    c.sub = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.sub:SetPoint("TOPLEFT", 12, -71)
+    c.sub:SetPoint("TOPRIGHT", -10, -71); c.sub:SetJustifyH("LEFT"); c.sub:SetWordWrap(false)
     c:SetScript("OnEnter", function(s)
         if not (s.g and RepView.selected == s.g) then T.Ring(s, T.hover) end
     end)
@@ -319,24 +319,10 @@ local function card(row, i)
 end
 
 function RepView:InitRow(row, d)
-    if not row.label then
-        row.label = row:CreateFontString(nil, "OVERLAY", "HousemateBold")
-        row.count = row:CreateFontString(nil, "OVERLAY", "HousemateMuted")
-        row.line = T.Divider(row)
-    end
-    row.label:Hide(); row.count:Hide(); row.line:Hide()
-    if row.logo then row.logo:Hide() end -- rows are reused: a header can become a row of cards
+    if row.banner then row.banner:Hide() end -- rows are reused: a header can become a row of cards
     for _, c in ipairs(row.cards or {}) do c:Hide() end
     if d.kind == "exp" then
-        row.logo = row.logo or row:CreateTexture(nil, "ARTWORK")
-        local logo, x = T.ExpLogo(d.text), 2
-        if logo then
-            row.logo:SetTexture(logo); row.logo:SetSize(64, 32); row.logo:ClearAllPoints(); row.logo:SetPoint("BOTTOMLEFT", 0, 2); row.logo:Show(); x = 70
-        else row.logo:Hide() end
-        row.label:ClearAllPoints(); row.label:SetPoint("BOTTOMLEFT", x, 8)
-        row.label:SetText(d.text:upper()); row.label:SetTextColor(T.RGB(T.text)); row.label:Show()
-        row.count:ClearAllPoints(); row.count:SetPoint("BOTTOMRIGHT", -4, 9); row.count:SetText(d.count); row.count:Show()
-        row.line:ClearAllPoints(); row.line:SetPoint("BOTTOMLEFT", 0, 2); row.line:SetPoint("BOTTOMRIGHT", 0, 2); row.line:Show()
+        T.ExpBanner(row, d.text, d.count, d.decor)
         return
     end
     local w = (self.mid:GetWidth() - GAP) / 2
@@ -347,10 +333,13 @@ function RepView:InitRow(row, d)
         local s = g.stats
         local x = 12
         if g.side ~= "Neutral" and T.HasAtlas(T.ATLAS[g.side] or "") then c.fac:SetAtlas(T.ATLAS[g.side]); c.fac:Show(); x = 32 else c.fac:Hide() end
-        c.count:SetText(T.Number(s.owned) .. " / " .. T.Number(s.total) .. " decor")
+        c.count:SetText(T.CountText(s.owned, s.total) .. " decor"); c.count:SetTextColor(T.TextRGB(T.CountColor(s.owned, s.total)))
         c.badge:SetText((g.renown and "Renown" or "Reputation"))
         c.name:ClearAllPoints(); c.name:SetPoint("TOPLEFT", x, -12); c.name:SetWidth(0); c.name:SetText(g.name)
-        local room = w - x - 10 - c.count:GetStringWidth() - 12 - c.badge:GetStringWidth() - 8
+        -- a long name comes first: the type is also in the details
+        local room = w - x - 10 - c.count:GetStringWidth() - 12
+        local both = c.name:GetStringWidth() + 8 + c.badge:GetStringWidth() <= room
+        c.badge:SetShown(both)
         if c.name:GetStringWidth() > room then c.name:SetWidth(math.max(60, room)) end
         c.badge:ClearAllPoints(); c.badge:SetPoint("LEFT", c.name, "RIGHT", 8, 0)
         local b = s.best
@@ -387,92 +376,56 @@ end
 ---------------------------------------------------------------------------
 -- Filters
 ---------------------------------------------------------------------------
-function RepView:Row(i)
-    local r = self.sideRows[i]
-    if not r then
-        r = CreateFrame("Button", nil, self.side)
-        r:SetHeight(28)
-        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); T.Solid(r.bg, "active")
-        r.bar = r:CreateTexture(nil, "ARTWORK"); r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(2)
-        T.Solid(r.bar, "activeLine")
-        r.dot = r:CreateTexture(nil, "OVERLAY"); r.dot:SetSize(8, 8); r.dot:SetPoint("LEFT", 6, 0)
-        r.label = r:CreateFontString(nil, "OVERLAY", "HousemateBody"); r.label:SetJustifyH("LEFT")
-        r.count = r:CreateFontString(nil, "OVERLAY", "HousemateMuted"); r.count:SetPoint("RIGHT", -6, 0)
-        r.line = T.Divider(r); r.line:SetPoint("BOTTOMLEFT", 0, 1); r.line:SetPoint("BOTTOMRIGHT", 0, 1)
-        self.sideRows[i] = r
-    end
-    r:Show()
-    return r
-end
-
 function RepView:BuildSide(counts, exps)
-    for _, r in ipairs(self.sideRows) do r:Hide() end
-    local i, y = 0, 4
-    local function row(text, count, on, dot, header, onClick, atlas)
-        i = i + 1
-        local r = self:Row(i)
-        r:ClearAllPoints(); r:SetPoint("TOPLEFT", self.side, "TOPLEFT", 0, -y); r:SetPoint("RIGHT", self.side, "RIGHT")
-        y = y + 28
-        r.line:SetShown(header == true)
-        if on then r.bg:Show(); r.bar:Show() else r.bg:Hide(); r.bar:Hide() end
-        r.label:ClearAllPoints()
-        if type(dot) == "string" and T.SetStatusIcon(r.dot, dot, not on) then
-            r.dot:SetSize(15, 15); r.label:SetPoint("LEFT", 26, 0)
-        elseif atlas and T.HasAtlas(atlas) then
-            r.dot:SetAtlas(atlas); r.dot:SetVertexColor(1, 1, 1); r.dot:SetSize(15, 15); r.dot:Show(); r.label:SetPoint("LEFT", 26, 0)
-        elseif type(dot) == "table" then
-            r.dot:SetColorTexture(dot[1], dot[2], dot[3], 1); r.dot:SetSize(8, 8); r.dot:Show(); r.label:SetPoint("LEFT", 20, 0)
-        else r.dot:Hide(); r.label:SetPoint("LEFT", 6, 0) end
-        r.label:SetPoint("RIGHT", -40, 0)
-        r.count:SetTextColor(T.RGB(on and T.activeText or T.muted))
-        if header then
-            r.label:SetFontObject("HousemateTag"); r.label:SetText(text:upper()); r.label:SetTextColor(T.RGB(T.label))
-            if text == "Status" then r.count:SetText(""); r:SetScript("OnClick", nil); collapsedSide[text] = nil -- always open, like Catalog
-            else
-                r.count:SetText(collapsedSide[text] and "+" or "–")
-                r:SetScript("OnClick", function() collapsedSide[text] = not collapsedSide[text]; self:Refresh(self.query) end)
-            end
-            r.open = not collapsedSide[text]
-            return r
-        end
-        r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and T.activeText or T.text))
-        r.count:SetText(count and T.Number(count) or "")
-        r:SetScript("OnClick", onClick)
-        return r
-    end
-    local function gapY(h) y = y + (h or 10) end
+    local side = self.sidebar
     local function refresh() self:Refresh(self.query) end
-    row("Status", nil, false, nil, true)
-    row("All factions", counts.all, show == nil, nil, false, function() show = nil; refresh() end)
-    local c = row("Collected", counts.collected, show == "collected", "collected", false, function() show = "collected"; refresh() end)
-    c.line:Show(); gapY(4)
+    -- true while the section is open
+    local function header(text)
+        side:Header(text, not openSide[text], function() openSide[text] = not openSide[text]; refresh() end)
+        return openSide[text]
+    end
+    local function status(key) return function() show = key; refresh() end end
+    side:Begin()
+    side:Header("Status")
+    side:Row({ text = "All Factions", count = counts.all, on = show == nil, onClick = status(nil) })
+    side:Row({ text = "Collected", count = counts.collected, on = show == "collected", st = "collected", onClick = status("collected") })
+    side:Line()
     for _, k in ipairs(T.STATUS_ORDER) do
-        local s = T.STATUS[k]
-        row(s.label, counts[k], show == k, k, false, function() show = k; refresh() end)
+        side:Row({ text = T.STATUS[k].label, count = counts[k], on = show == k, st = k, onClick = status(k) })
     end
-    gapY()
-    if row("Type", nil, false, nil, true).open then
-        row("Reputation", counts.tReputation, types.reputation == true, nil, false, function() types.reputation = (not types.reputation) or nil; refresh() end)
-        row("Renown", counts.tRenown, types.renown == true, nil, false, function() types.renown = (not types.renown) or nil; refresh() end)
+    side:Gap()
+    if header("Type") then
+        for _, k in ipairs({ "Reputation", "Renown" }) do
+            local key = k:lower()
+            side:Row({ text = k, count = counts["t" .. k], on = types[key] == true, onClick = function() types[key] = (not types[key]) or nil; refresh() end })
+        end
     end
-    gapY()
-    local fopen = row("Faction", nil, false, nil, true).open
-    for _, fa in ipairs(fopen and { "Alliance", "Horde", "Neutral" } or {}) do
-        row(fa, counts["f" .. fa], factions[fa] == true, nil, false, function() factions[fa] = (not factions[fa]) or nil; refresh() end, T.ATLAS[fa])
+    side:Gap()
+    if header("Faction") then
+        for _, fa in ipairs({ "Alliance", "Horde", "Neutral" }) do
+            side:Row({ text = fa, count = counts["f" .. fa], on = factions[fa] == true, atlas = T.ATLAS[fa], art = fa == "Neutral" and T.BOTH or nil,
+                onClick = function() factions[fa] = (not factions[fa]) or nil; refresh() end })
+        end
     end
-    gapY()
-    local eopen = row("Expansion", nil, false, nil, true).open
-    for _, e in ipairs(eopen and exps or {}) do
-        local id = e.tagID
-        local on = id and ns.Browser.filters.Expansion and ns.Browser.filters.Expansion[id] or false
-        row(e.name, e.n, on, nil, false, function()
-            if not id then return end
-            ns.Browser.filters.Expansion = ns.Browser.filters.Expansion or {}
-            ns.Browser.filters.Expansion[id] = (not ns.Browser.filters.Expansion[id]) or nil
-            refresh()
-        end)
+    side:Gap()
+    if header("Expansion") then
+        local function tip(n, d) return n .. (n == 1 and " faction" or " factions") .. "\n" .. T.Number(d.owned) .. " of " .. T.Number(d.total) .. " decor collected" end
+        local n = 0
+        for _, e in ipairs(exps) do n = n + e.n end
+        side:Row({ text = "All Expansions", owned = exps.all.owned or 0, total = exps.all.total or 0, tip = "All Expansions", tipBody = tip(n, exps.all), on = not next(ns.Browser.filters.Expansion or {}), art = T.EXP_ALL,
+            onClick = function() ns.Browser.filters.Expansion = {}; refresh() end })
+        for _, e in ipairs(exps) do
+            local id = e.tagID
+            side:Row({ text = e.name, owned = e.decor.owned, total = e.decor.total, tip = e.name, tipBody = tip(e.n, e.decor), art = T.ExpArt(e.name), on = id and ns.Browser.filters.Expansion and ns.Browser.filters.Expansion[id] or false,
+                onClick = function()
+                    if not id then return end
+                    ns.Browser.filters.Expansion = ns.Browser.filters.Expansion or {}
+                    ns.Browser.filters.Expansion[id] = (not ns.Browser.filters.Expansion[id]) or nil
+                    refresh()
+                end })
+        end
     end
-    self.side:SetHeight(y + 10)
+    side:Finish()
 end
 
 ---------------------------------------------------------------------------
@@ -512,17 +465,17 @@ function RepView:ShowFaction(g)
         y = y + 10
     end
     if not g then
-        det.preview:Hide(); det.view:Hide(); det.wish:Hide(); det.vendor:Hide(); det.pin:Hide()
+        det.preview:Hide(); det.view:Hide(); det.later:Hide(); det.vendor:Hide(); det.pin:Hide()
         text("Pick a faction", "HousemateBody", T.muted)
         content:SetHeight(y)
         return
     end
     local s = g.stats
-    text(g.name, "HousemateLarge", "FFFFFF")
+    text(g.name, "HousemateLarge", T.text)
     text((g.renown and "Renown" or "Reputation")  .. " · " .. g.exp .. " · " .. T.Number(s.owned) .. " / " .. T.Number(s.total) .. " decor collected", "HousemateSmall", T.muted)
     rule()
     -- progress: one bar when the warband shares it, else one per character
-    text(g.warband and "PROGRESS · SHARED BY YOUR WARBAND" or "PROGRESS BY CHARACTER", "HousemateTag", T.label)
+    text(g.warband and "Progress · Shared by Your Warband" or "Progress by Character", "HousemateBold", T.label)
     local list = {}
     for _, c in ipairs(g.warband and { ns.App.Characters()[1] } or chars(g)) do
         local have, frac = standingFor(g, c)
@@ -594,7 +547,7 @@ function RepView:ShowFaction(g)
     for _, it in ipairs(g.items) do if it.entry == self.previewEntry then picked = it end end
     local to = picked and picked.offer and ns.Directions and ns.Directions.ForOffer(picked.offer)
     if picked and picked.offer and picked.offer.kind == "vendor" and picked.offer.name then
-        text("SOLD BY", "HousemateTag", T.label)
+        text("Sold By", "HousemateBold", T.label)
         text(picked.offer.name .. "  |cff" .. T.muted .. ((to and to.zone) or (picked.offer.zones and picked.offer.zones[1]) or "") .. "|r"
             .. (picked.offer.faction and ("  |cff" .. T.muted .. picked.offer.faction .. "|r") or ""))
     end
@@ -611,7 +564,7 @@ function RepView:ShowFaction(g)
             if lastLevel then y = y + THUMB + 10 end
             lastLevel, inRow = it.level, 0
             local lab = acquire(det, "lvl", function() local s2 = content:CreateFontString(nil, "OVERLAY", "HousemateTag"); s2:SetJustifyH("LEFT"); return s2 end)
-            lab:SetText(levelText(g, it.level):upper()); lab:SetTextColor(T.RGB(T.label)); lab:SetWidth(80)
+            lab:SetText(levelText(g, it.level)); lab:SetTextColor(T.RGB(T.label)); lab:SetWidth(80)
             lab:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(y + 13))
             rowY = y
         elseif inRow >= perRow then
@@ -660,12 +613,12 @@ function RepView:ShowFaction(g)
     -- actions
     local missing = {}
     for _, it in ipairs(g.items) do if ns.Browser.Owned(it.entry.info) == 0 then missing[#missing + 1] = it.entry.recordID end end
-    det.wish:Show()
-    det.wish:SetLabel(#missing > 0 and ("Add " .. #missing .. " missing to wishlist") or "All collected")
-    det.wish:SetScript("OnClick", function()
-        ns.App.AddToWishlist(missing)
-        det.wish:SetLabel("Added to wishlist")
-    end)
+    det.later:Show()
+    local unsaved = {}
+    for _, id in ipairs(missing) do if not ns.App.later[id] then unsaved[#unsaved + 1] = id end end
+    det.later:SetText(#missing == 0 and "All Collected" or #unsaved == 0 and "Saved for Later" or "Save " .. #unsaved .. " Missing for Later")
+    det.later:SetUsable(#unsaved > 0)
+    det.later:SetScript("OnClick", function() ns.App.AddToLater(unsaved) end)
     local vkey
     for _, it in ipairs(g.items) do if it.entry == self.previewEntry then vkey = it.vendorKey end end
     for _, it in ipairs(g.items) do vkey = vkey or it.vendorKey end
@@ -690,7 +643,7 @@ function RepView:Refresh(query)
     reps = reps or {}
     local q = self.query
     local counts = { all = 0, collected = 0, canNow = 0, close = 0, cantYet = 0, others = 0, tReputation = 0, tRenown = 0, fAlliance = 0, fHorde = 0, fNeutral = 0 }
-    local expN, expTag = {}, {}
+    local expN, expTag, expDecor, allDecor = {}, {}, {}, { owned = 0, total = 0 }
     local g0 = ns.Browser.expansionGroup
     local order = {}
     for _, t in pairs(g0 and g0.tags or {}) do if t.tagName then order[t.tagName] = t.orderIndex or 50; expTag[t.tagName] = t.tagID end end
@@ -717,14 +670,16 @@ function RepView:Refresh(query)
                 counts[g.stats.status] = counts[g.stats.status] + 1
                 if show == nil or show == g.stats.status then
                     expN[g.exp] = (expN[g.exp] or 0) + 1
+                    expDecor[g.exp] = expDecor[g.exp] or {}
+                    for _, it in ipairs(g.items) do T.Tally(expDecor[g.exp], it.entry); T.Tally(allDecor, it.entry) end
                     local tag = expTag[g.exp]
                     if not picked or (tag and ns.Browser.filters.Expansion[tag]) then visible[#visible + 1] = g end
                 end
             end
         end
     end
-    local exps = {}
-    for name, n in pairs(expN) do exps[#exps + 1] = { name = name, n = n, tagID = expTag[name] } end
+    local exps = { all = allDecor }
+    for name, n in pairs(expN) do exps[#exps + 1] = { name = name, n = n, decor = expDecor[name], tagID = expTag[name] } end
     table.sort(exps, function(a, b) return T.ExpOrder(a.name) < T.ExpOrder(b.name) end)
     self:BuildSide(counts, exps)
     local picks = {}
@@ -732,12 +687,12 @@ function RepView:Refresh(query)
     if types.reputation then picks[#picks + 1] = { text = "Reputation", off = function() types.reputation = nil end } end
     if types.renown then picks[#picks + 1] = { text = "Renown", off = function() types.renown = nil end } end
     for _, fa in ipairs({ "Alliance", "Horde", "Neutral" }) do
-        if factions[fa] then picks[#picks + 1] = { text = fa, atlas = T.ATLAS[fa], off = function() factions[fa] = nil end } end
+        if factions[fa] then picks[#picks + 1] = { text = fa, atlas = T.ATLAS[fa], art = fa == "Neutral" and T.BOTH or nil, off = function() factions[fa] = nil end } end
     end
     for id in pairs(ns.Browser.filters.Expansion or {}) do
         local nm
         for _, t in pairs(g0 and g0.tags or {}) do if t.tagID == id then nm = t.tagName end end
-        picks[#picks + 1] = { text = nm or "", off = function() ns.Browser.filters.Expansion[id] = nil end }
+        picks[#picks + 1] = { text = nm or "", art = T.ExpArt(nm), off = function() ns.Browser.filters.Expansion[id] = nil end }
     end
     T.FilterChips(self.chipBar, picks, function()
         show = nil; types = {}; factions = {}; ns.Browser.filters.Expansion = {}
@@ -753,12 +708,12 @@ function RepView:Refresh(query)
         if a.near ~= b.near then return a.near > b.near end
         return a.name < b.name
     end)
-    local rows, lastExp, pair, expCount, expDecor = {}, nil, nil, {}, {}
-    for _, g in ipairs(visible) do expCount[g.exp] = (expCount[g.exp] or 0) + 1; expDecor[g.exp] = (expDecor[g.exp] or 0) + #g.items end
+    local rows, lastExp, pair, expCount = {}, nil, nil, {}
+    for _, g in ipairs(visible) do expCount[g.exp] = (expCount[g.exp] or 0) + 1 end
     for _, g in ipairs(visible) do
         if g.exp ~= lastExp then
             local n = expCount[g.exp]
-            rows[#rows + 1] = { kind = "exp", text = g.exp, count = n .. (n == 1 and " faction · " or " factions · ") .. expDecor[g.exp] .. " decor" }
+            rows[#rows + 1] = { kind = "exp", text = g.exp, count = n .. (n == 1 and " faction" or " factions"), decor = expDecor[g.exp] }
             lastExp, pair = g.exp, nil
         end
         if pair and #pair.items < 2 then pair.items[2] = g else pair = { kind = "cards", items = { g } }; rows[#rows + 1] = pair end
