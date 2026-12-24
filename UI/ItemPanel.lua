@@ -155,7 +155,7 @@ local function text(self, str, font, indent, color, rightStr)
     fs:SetPoint("TOPLEFT", self.content, "TOPLEFT", indent or 0, -self.cursor)
     fs:SetWidth(WIDTH - (indent or 0) - (rightStr and 100 or 0))
     fs:SetText(str or "")
-    if color then fs:SetTextColor(T.RGB(color)) else fs:SetTextColor(T.RGB(T.text)) end
+    fs:SetTextColor(T.TextRGB(color or T.text))
     local h = fs:GetStringHeight()
     if rightStr then
         local r = acquire(self, "rtext", function()
@@ -671,10 +671,9 @@ function ItemPanel:Render()
     self:ShowModel(info)
 
     -- name, placement cost on the right (Blizzard's house icon string)
-    local q = info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
     local cost = T.PlacementCost(info.placementCost or 0)
     local nameTop = self.cursor
-    local nameFS = text(self, (q and q.hex or "|cffffffff") .. (info.name or "") .. "|r", "HousemateLarge", 0, nil)
+    local nameFS = text(self, T.QualityHex(info.quality) .. (info.name or "") .. "|r", "HousemateLarge", 0, nil)
     nameFS:SetWidth(WIDTH - 56)
     if not self.copyName then self.copyName = T.CopyButton(self.content) end
     self.copyName:ClearAllPoints()
@@ -772,7 +771,7 @@ function ItemPanel:Render()
             end)
             num:SetFontObject("HousemateBold"); num:SetWidth(112); num:SetJustifyH("RIGHT")
             num:SetPoint("TOPRIGHT", self.content, "TOPLEFT", WIDTH, -self.cursor)
-            num:SetText(amountText(k) or ""); num:SetTextColor(T.RGB(T.ProgressColor(p)))
+            num:SetText(amountText(k) or ""); num:SetTextColor(T.TextRGB(T.ProgressColor(p)))
             self.cursor = self.cursor + 24
         end
     end
@@ -889,7 +888,7 @@ function ItemPanel:Render()
                 local b = acquire(self, "clock", function()
                     local x = CreateFrame("Button", nil, self.content); x:SetHeight(18)
                     x.fs = x:CreateFontString(nil, "OVERLAY", "HousemateMuted"); x.fs:SetPoint("LEFT")
-                    x:SetScript("OnEnter", function(s) s.fs:SetTextColor(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3]) end)
+                    x:SetScript("OnEnter", function(s) s.fs:SetTextColor(T.RGB(T.LINK)) end)
                     x:SetScript("OnLeave", function(s) s.fs:SetTextColor(T.RGB(T.muted)) end)
                     x:SetScript("OnClick", function() ns.Events.UseRealmTime(not ns.Events.UseRealmTime()); self:Render() end)
                     return x
@@ -960,12 +959,12 @@ function ItemPanel:Actions(entry)
         b.fs = b:CreateFontString(nil, "OVERLAY", "HousemateBody"); b.fs:SetPoint("LEFT")
         b.fs:SetText("Report a problem")
         b:SetWidth(b.fs:GetStringWidth() + 4)
-        -- underlined and blue, like a link
+        -- underlined and in the link color
         b.line = b:CreateTexture(nil, "OVERLAY"); b.line:SetHeight(1)
         b.line:SetPoint("TOPLEFT", b.fs, "BOTTOMLEFT", 0, -1); b.line:SetPoint("TOPRIGHT", b.fs, "BOTTOMRIGHT", 0, -1)
         local function paint(hex) b.fs:SetTextColor(T.RGB(hex)); b.line:SetColorTexture(T.RGB(hex)) end
         b.paint = paint
-        b:SetScript("OnEnter", function() paint("FFFFFF") end)
+        b:SetScript("OnEnter", function() paint(T.text) end)
         b:SetScript("OnLeave", function() paint(T.LINK) end)
         return b
     end)
@@ -1018,7 +1017,7 @@ function ItemPanel.Create(parent)
 
     -- preview area
     local preview = CreateFrame("Frame", nil, frame)
-    T.Flat(preview, { 0.10, 0.10, 0.12, 1 }, T.line, 8)
+    T.Flat(preview, T.tile, T.line, 8)
     preview:SetPoint("TOPLEFT", 12, -12)
     preview:SetPoint("TOPRIGHT", -12, -12)
     preview:SetHeight(PREVIEW_H)
@@ -1057,7 +1056,7 @@ ItemPanel.WIDTH = WIDTH + 24 + 26
 -- scene with turn / zoom / reset controls, the icon when there's no model.
 function ItemPanel.NewPreview(parent, height)
     local pv = CreateFrame("Frame", nil, parent)
-    T.Flat(pv, { 0.10, 0.10, 0.12, 1 }, T.line, 8)
+    T.Flat(pv, T.tile, T.line, 8)
     pv:SetHeight(height or 200)
     local okS, scene = pcall(CreateFrame, "ModelScene", nil, pv, "PanningModelSceneMixinTemplate")
     if okS and scene then
@@ -1072,7 +1071,7 @@ function ItemPanel.NewPreview(parent, height)
     end
     pv.icon = pv:CreateTexture(nil, "ARTWORK"); pv.icon:SetSize(96, 96); pv.icon:SetPoint("CENTER", 0, 10); pv.icon:Hide()
     pv.cap = pv:CreateFontString(nil, "OVERLAY", "HousemateSmall"); pv.cap:SetPoint("TOPLEFT", 10, -8); pv.cap:SetPoint("RIGHT", -10, 0)
-    pv.cap:SetJustifyH("LEFT"); pv.cap:SetWordWrap(false)
+    pv.cap:SetTextColor(0.96, 0.92, 0.87); pv.cap:SetJustifyH("LEFT"); pv.cap:SetWordWrap(false)
     function pv:ShowItem(info, caption)
         self.cap:SetText(caption or (info and info.name) or "")
         if not info then if self.scene then self.scene:Hide() end; self.icon:Hide(); return end

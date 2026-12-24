@@ -6,9 +6,14 @@ local _, ns = ...
 local Theme = {}
 ns.Theme = Theme
 
--- Housemate's own look: flat charcoal with a warm amber accent. Green, amber
--- and red only for status. Contrast checked against the panel #14171B.
--- Other palettes come with Settings.
+-- The colors come from LiseUI, the look all of Lise's addons share, so Housemate
+-- follows the theme picked in Settings. Green, amber and red only for status.
+local lib = LibStub("LibLiseUI-1.0")
+local look = lib:NewTheme()
+ns.theme = look
+local Mix = lib.Mix
+
+-- Status colors, for text and icons on their own dark pill.
 Theme.palettes = {
     default = { good = "6FDCA2", warn = "F0C46A", info = "8FC1F5", restrict = "F08A8A", other = "6CB8F0" },
     redgreen = { good = "8FDBDD", warn = "F4C584", info = "A9C5FA", restrict = "F2CEFF" },
@@ -16,44 +21,85 @@ Theme.palettes = {
     contrast = { good = "FFFFFF", warn = "FFFFFF", info = "FFFFFF", restrict = "FFFFFF" },
 }
 Theme.palette = Theme.palettes.default
-Theme.label = "C4BBF7"   -- section labels (light tanzanite)
-Theme.muted = "8B93A0"
-Theme.text = "E9E7E2"
-Theme.accent = "9488E6"   -- tanzanite (light): titles, tabs, dividers, selection
-Theme.accentDeepRGB = { 0.275, 0.212, 0.659 }  -- #4636A8 tanzanite (deep): main button fill
-Theme.bg = { 0.071, 0.078, 0.094, 0.98 }      -- #121418 window
-Theme.panel = { 0.078, 0.090, 0.106, 1 }      -- #14171B panels
-Theme.raised = { 0.106, 0.122, 0.145, 1 }     -- #1B1F25 controls, tiles
-Theme.line = { 0.165, 0.184, 0.220, 1 }       -- #2A2F38 borders
-Theme.control = { 0.36, 0.40, 0.48, 1 }     -- #5C667A border of a plain button (3:1 on the panel)
-Theme.hover = { 0.62, 0.65, 0.72, 1 }       -- border under the mouse; the accent border means "selected"
-Theme.accentRGB = { 0.580, 0.533, 0.902 }     -- #9488E6
+Theme.onPanel = {} -- the same colors, darkened when the player picks a light background
+
+-- These tables keep their identity and only their numbers change, so a frame that
+-- was painted with one can be painted again after a change of theme.
+for _, name in ipairs({ "panel", "card", "tile", "raised", "line", "control", "hover", "accentRGB", "rich",
+    "active", "activeLine", "soft", "hoverFill", "track", "metal" }) do Theme[name] = {} end
+
+local function hexOf(c)
+    return string.format("%02X%02X%02X", math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5))
+end
+local function put(name, c, alpha)
+    local t = Theme[name]
+    t[1], t[2], t[3], t[4] = c[1], c[2], c[3], alpha or 1
+end
+local function readColors()
+    local c = look.color
+    put("panel", c.panel, look.look.opacity)                    -- details panels
+    put("card", c.panel)                                        -- vendor and faction cards, pop-ups
+    put("tile", Mix(c.window, { 0, 0, 0 }, 0.5))                -- behind decor pictures, never behind text
+    put("raised", c.control)                                    -- buttons and chips
+    put("line", Mix(c.panel, c.outline, 0.6))                   -- quiet borders
+    put("control", c.outline)                                   -- border of a button
+    put("hover", c.outlineHover)                                -- border under the mouse; the accent border means "selected"
+    put("accentRGB", c.accent)
+    put("rich", c.rich)                                         -- main button fill
+    put("active", c.active)                                     -- a selected row
+    put("activeLine", c.activeLine)
+    put("soft", Mix(c.panel, c.active, 0.35))                   -- a selected row that shows quality colors
+    put("hoverFill", c.controlHover)
+    put("track", c.controlPressed)                              -- the empty part of a progress bar
+    put("metal", c.metal, look.style.divider)                   -- dividers
+    Theme.text, Theme.muted = hexOf(c.panelText), hexOf(c.panelText2)
+    Theme.label = hexOf(c.heading)                              -- section labels
+    Theme.accent, Theme.LINK = hexOf(c.link), hexOf(c.link)     -- progress and links
+    Theme.buttonText, Theme.activeText = hexOf(c.controlText), hexOf(c.activeText)
+    for kind, hex in pairs(Theme.palette) do
+        local color = lib.Hex(hex)
+        while lib.Contrast(color, c.panel) < 4.5 and color[1] + color[2] + color[3] > 0.3 do color = Mix(color, { 0, 0, 0 }, 0.08) end
+        Theme.onPanel[kind] = hexOf(color)
+    end
+end
+
+-- fn runs now and after every change of theme.
+function Theme.OnTheme(fn) look:Register({ Paint = fn }) end
+Theme.OnTheme(readColors) -- the first one, so the colors are ready for everything after it
 
 -- Text: Blizzard's standard font, one size up from the game's small defaults.
-local function font(name, size, flags, r, g, b)
+local fonts = {}
+local function font(name, size, role)
     local f = _G[name] or CreateFont(name)
-    f:SetFont(STANDARD_TEXT_FONT, size, flags or "")
-    f:SetShadowColor(0, 0, 0, 0.9); f:SetShadowOffset(1, -1)
-    if r then f:SetTextColor(r, g, b) end
-    return f
+    f:SetFont(STANDARD_TEXT_FONT, size, "")
+    fonts[f] = role
 end
-font("HousemateTitle", 20, nil, 0.58, 0.53, 0.90)
-font("HousemateLarge", 17, nil, 1, 1, 1)
-font("HousemateBody", 14, nil, 0.91, 0.90, 0.88)
-font("HousemateBold", 14, nil, 1, 1, 1)
-font("HousemateSmall", 12.5, nil, 0.85, 0.84, 0.82)
-font("HousemateTag", 12, nil, 1, 1, 1)
-font("HousemateLabel", 11.5, nil, 0.66, 0.69, 0.73)
-font("HousemateMuted", 12, nil, 0.55, 0.58, 0.63)
+font("HousemateLarge", 17, "text")
+font("HousemateBody", 14, "text")
+font("HousemateBold", 14, "text")
+font("HousemateSmall", 12.5, "text")
+font("HousemateTag", 12, "text")
+font("HousemateLabel", 11.5, "muted")
+font("HousemateMuted", 12, "muted")
 
 function Theme.RGB(hex)
     hex = Theme.palette[hex] or hex
     return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
 end
 
+-- The same for text on a panel instead of on a pill.
+function Theme.TextRGB(hex) return Theme.RGB(Theme.onPanel[hex] or hex) end
+Theme.OnTheme(function()
+    for f, role in pairs(fonts) do
+        local r, g, b = Theme.RGB(Theme[role])
+        f:SetTextColor(r, g, b)
+        f:SetShadowColor(0, 0, 0, r + g + b > 1.2 and 0.9 or 0); f:SetShadowOffset(1, -1) -- dark text needs no shadow
+    end
+end)
+
 function Theme.Color(kind, text)
-    local hex = Theme.palette[kind] or kind
-    if type(hex) ~= "string" or not hex:match("^%x%x%x%x%x%x$") then hex = "F5F1E8" end
+    local hex = Theme.onPanel[kind] or kind
+    if type(hex) ~= "string" or not hex:match("^%x%x%x%x%x%x$") then hex = Theme.text end
     return "|cff" .. hex .. text .. "|r"
 end
 
@@ -118,10 +164,20 @@ function Theme.SetSourceIcon(tex, kind, profession)
     tex:Hide()
     return false
 end
--- A 1 px line in the accent color (all dividers).
+-- Color a texture or a text with one of the theme's colors, and keep it up to date.
+function Theme.Solid(tex, name, alpha)
+    Theme.OnTheme(function() local c = Theme[name]; tex:SetColorTexture(c[1], c[2], c[3], alpha or c[4]) end)
+end
+function Theme.TextColor(fs, name) Theme.OnTheme(function() fs:SetTextColor(Theme.RGB(Theme[name])) end) end
+-- A decor name's color: the game's quality color, or plain text for common.
+function Theme.QualityHex(quality)
+    local q = quality and quality ~= 1 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    return q and q.hex or ("|cff" .. Theme.text)
+end
+-- A 1 px line in the theme's border color (all dividers).
 function Theme.Divider(parent, layer)
     local t = parent:CreateTexture(nil, layer or "ARTWORK")
-    t:SetColorTexture(Theme.accentRGB[1], Theme.accentRGB[2], Theme.accentRGB[3], 0.8)
+    Theme.Solid(t, "metal")
     if PixelUtil and PixelUtil.SetHeight then PixelUtil.SetHeight(t, 1) else t:SetHeight(1) end
     return t
 end
@@ -132,13 +188,13 @@ Theme.ATLAS = {
     Horde = "questlog-questtypeicon-horde",
     Alliance = "questlog-questtypeicon-alliance",
 }
-Theme.ICON = {
-    good = atlas("housing-dashboard-small-checkmark")          -- Blizzard_HousingDashboardInitiatives.xml
-        or ("|cff" .. Theme.palette.good .. "+|r"),
-    warn = "|cff" .. Theme.palette.warn .. "!|r",                  -- text: no confirmed Blizzard icon
-    info = "|cff" .. Theme.palette.info .. "i|r",
-    shop = "",
-}
+Theme.ICON = { shop = "" }
+Theme.OnTheme(function()
+    Theme.ICON.good = atlas("housing-dashboard-small-checkmark")   -- Blizzard_HousingDashboardInitiatives.xml
+        or Theme.Color("good", "+")
+    Theme.ICON.warn = Theme.Color("warn", "!")                     -- text: no confirmed Blizzard icon
+    Theme.ICON.info = Theme.Color("info", "i")
+end)
 function Theme.FactionIcon(faction)
     if faction == "Horde" then return atlas("questlog-questtypeicon-horde") or "" end
     if faction == "Alliance" then return atlas("questlog-questtypeicon-alliance") or "" end
@@ -193,8 +249,18 @@ local function sliced(tex, file, margin)
 end
 local function setFill(self, r, g, b, a) if self.hmFill then self.hmFill:SetVertexColor(r, g, b, a or 1) end end
 local function setRing(self, r, g, b, a) if self.hmRing then self.hmRing:SetVertexColor(r, g, b, a or 1) end end
+local function paintFlat(frame)
+    local f, r = frame.hmFillColor, frame.hmRingColor
+    setFill(frame, f[1], f[2], f[3], f[4]); setRing(frame, r[1], r[2], r[3], r[4])
+end
+-- Give the border another color, such as the accent for "selected".
+function Theme.Ring(frame, color)
+    frame.hmRingColor = color
+    setRing(frame, color[1], color[2], color[3], color[4])
+end
 function Theme.Flat(frame, fill, border, radius)
     radius = radius or 8
+    local new = not frame.hmFill
     if not frame.hmFill then
         frame.hmFill = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
         frame.hmFill:SetAllPoints()
@@ -207,25 +273,22 @@ function Theme.Flat(frame, fill, border, radius)
     local m = (radius >= 12 and 14) or (radius <= 4 and 6) or 10
     sliced(frame.hmFill, f .. ".tga", m)
     sliced(frame.hmRing, r .. ".tga", m)
-    fill = fill or Theme.panel
-    border = border or Theme.line
-    setFill(frame, fill[1], fill[2], fill[3], fill[4] or 1)
-    setRing(frame, border[1], border[2], border[3], border[4] or 1)
+    frame.hmFillColor, frame.hmRingColor = fill or Theme.panel, border or Theme.line
+    if new then Theme.OnTheme(function() paintFlat(frame) end) else paintFlat(frame) end
 end
 function Theme.Panel(frame) Theme.Flat(frame, Theme.panel, Theme.line) end
 
--- Flat button: text, hover highlight, optional "primary" (amber) style.
+-- Flat button: text, hover highlight, optional "primary" (accent) style.
 function Theme.Button(parent, text, width, primary)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(width or 100, 30)
-    local d, a = Theme.accentDeepRGB, Theme.accentRGB
-    Theme.Flat(b, primary and { d[1], d[2], d[3], 1 } or Theme.raised, primary and { a[1], a[2], a[3], 1 } or Theme.control)
+    Theme.Flat(b, primary and Theme.rich or Theme.raised, primary and Theme.accentRGB or Theme.control)
     b.text = b:CreateFontString(nil, "OVERLAY", primary and "HousemateBold" or "HousemateBody")
     b.text:SetPoint("CENTER")
     b.text:SetText(text or "")
-    if primary then b.text:SetTextColor(1, 1, 1) end
-    b:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(Theme.hover[1], Theme.hover[2], Theme.hover[3], 1) end)
-    b:SetScript("OnLeave", function(self) local c = self.primary and Theme.accentRGB or Theme.control; self:SetBackdropBorderColor(c[1], c[2], c[3], 1) end)
+    if primary then b.text:SetTextColor(unpack(lib.palette.text)) else Theme.TextColor(b.text, "buttonText") end
+    b:SetScript("OnEnter", function(self) Theme.Ring(self, Theme.hover) end)
+    b:SetScript("OnLeave", function(self) Theme.Ring(self, self.primary and Theme.accentRGB or Theme.control) end)
     b.primary = primary
     function b:SetLabel(t) self.text:SetText(t) end
     return b
@@ -296,7 +359,7 @@ function Theme.Copy(text)
     local f = Theme.copyFrame
     if not f then
         f = CreateFrame("Frame", "HousemateCopy", UIParent)
-        Theme.Flat(f, Theme.raised, Theme.accentRGB and { Theme.accentRGB[1], Theme.accentRGB[2], Theme.accentRGB[3], 1 })
+        Theme.Flat(f, Theme.card, Theme.accentRGB)
         f:SetSize(420, 74); f:SetPoint("CENTER", 0, 120); f:SetFrameStrata("DIALOG"); f:EnableMouse(true)
         f.label = f:CreateFontString(nil, "OVERLAY", "HousemateLabel"); f.label:SetPoint("TOPLEFT", 12, -10)
         f.label:SetText("PRESS CTRL+C TO COPY")
@@ -319,13 +382,13 @@ function Theme.CopyButton(parent)
     b:SetSize(44, 20)
     Theme.Flat(b, Theme.raised, Theme.line, 4)
     b.text = b:CreateFontString(nil, "OVERLAY", "HousemateMuted"); b.text:SetPoint("CENTER"); b.text:SetText("Copy")
-    b:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
-    b:SetScript("OnLeave", function(self) self.text:SetTextColor(0.55, 0.58, 0.63) end)
+    Theme.TextColor(b.text, "buttonText")
+    b:SetScript("OnEnter", function(self) Theme.Ring(self, Theme.hover) end)
+    b:SetScript("OnLeave", function(self) Theme.Ring(self, Theme.line) end)
     return b
 end
 
 -- One set of status words, colors and icons for every tab (Catalog, Vendors, Reputation).
-Theme.tile = { 0.047, 0.055, 0.067, 1 }          -- #0C0E11 darker tile background
 Theme.STATUS_ORDER = { "canNow", "close", "cantYet", "others" }
 Theme.STATUS = {
     collected = { label = "Collected", color = "good", atlas = "common-icon-checkmark" },
@@ -382,7 +445,7 @@ function Theme.Bar(parent, height)
     b:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
     b:SetMinMaxValues(0, 1)
     b:SetHeight(height or 5)
-    local bg = b:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.15, 0.16, 0.19, 1)
+    local bg = b:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); Theme.Solid(bg, "track")
     function b:SetProgress(p, colorKey)
         self:SetValue(math.max(0, math.min(p or 0, 1)))
         self:SetStatusBarColor(Theme.RGB(colorKey or Theme.ProgressColor(p)))
@@ -395,11 +458,12 @@ Theme.STATUS_ICON = {
     collected = MEDIA .. "st_collected", canNow = MEDIA .. "st_cannow", close = MEDIA .. "st_close",
     cantYet = MEDIA .. "st_cantyet", others = MEDIA .. "st_others",
 }
-function Theme.SetStatusIcon(tex, key)
+-- plain: the icon sits on the window itself, not on a dark pill or a selected row.
+function Theme.SetStatusIcon(tex, key, plain)
     local path, s = Theme.STATUS_ICON[key], Theme.STATUS[key]
     if not (path and s) then tex:Hide(); return false end
     tex:SetTexture(path); tex:SetTexCoord(0, 1, 0, 1)
-    tex:SetVertexColor(Theme.RGB(s.color)); tex:Show()
+    tex:SetVertexColor((plain and Theme.TextRGB or Theme.RGB)(s.color)); tex:Show()
     return true
 end
 
@@ -433,7 +497,7 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
     end
     for i, p in ipairs(picks) do
         local c = chip(i)
-        Theme.Flat(c, { 0.11, 0.094, 0.22, 1 }, { Theme.accentRGB[1], Theme.accentRGB[2], Theme.accentRGB[3], 1 }, 6)
+        Theme.Flat(c, Theme.raised, Theme.control, 6)
         local iw = 0
         c.icon:SetTexCoord(0, 1, 0, 1); c.icon:SetVertexColor(1, 1, 1)
         if p.st and Theme.SetStatusIcon(c.icon, p.st) then iw = 19
@@ -442,8 +506,8 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
         elseif p.color then c.icon:SetColorTexture(Theme.RGB(p.color)); c.icon:SetSize(8, 8); c.icon:Show(); iw = 13
         else c.icon:Hide() end
         if not p.color then c.icon:SetSize(15, 15) end
-        c.x:SetText("×")
-        c.fs:ClearAllPoints(); c.fs:SetPoint("LEFT", 9 + iw, 0); c.fs:SetText(p.text); c.fs:SetTextColor(1, 1, 1)
+        c.x:SetText("×"); c.x:SetTextColor(Theme.RGB(Theme.buttonText))
+        c.fs:ClearAllPoints(); c.fs:SetPoint("LEFT", 9 + iw, 0); c.fs:SetText(p.text); c.fs:SetTextColor(Theme.RGB(Theme.buttonText))
         c:SetWidth(c.fs:GetStringWidth() + 36 + iw)
         c:SetScript("OnClick", function() p.off(); refresh() end)
         place(c); c:Show()
@@ -452,7 +516,7 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
     Theme.Flat(clear, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 6)
     clear.icon:Hide(); clear.x:SetText("")
     clear.fs:ClearAllPoints(); clear.fs:SetPoint("LEFT", 6, 0); clear.fs:SetText("Clear all")
-    clear.fs:SetTextColor(Theme.accentRGB[1], Theme.accentRGB[2], Theme.accentRGB[3])
+    clear.fs:SetTextColor(Theme.RGB(Theme.LINK))
     clear:SetWidth(clear.fs:GetStringWidth() + 14)
     clear:SetScript("OnClick", function() clearAll(); refresh() end)
     place(clear); clear:Show()
@@ -493,7 +557,6 @@ end
 -- this builds one link that carries the answers: copy it, paste it in a browser, and
 -- the GitHub form opens filled in. The question names and choices match the form
 -- (.github/ISSUE_TEMPLATE in the repo).
-Theme.LINK = "6CB6FF"
 Theme.ISSUES = "https://github.com/lisestrasza-wow/housemate-addon/issues/new"
 local FORMS = {
     item = { title = "Report a problem", file = "1-wrong-answer.yml", lead = "[Wrong answer] ", report = "report", answer = "right",
@@ -528,10 +591,9 @@ end
 function Theme.Report(kind, report, name)
     onlyPopup("reportFrame")
     local f = Theme.reportFrame
-    local a = Theme.accentRGB
     if not f then
         f = CreateFrame("Frame", "HousemateReport", UIParent)
-        Theme.Flat(f, Theme.raised, { a[1], a[2], a[3], 1 }, 8)
+        Theme.Flat(f, Theme.card, Theme.accentRGB, 8)
         f:SetSize(640, 600); f:SetPoint("CENTER"); f:SetFrameStrata("DIALOG"); f:EnableMouse(true); f:SetClampedToScreen(true)
         f.title = f:CreateFontString(nil, "OVERLAY", "HousemateLarge"); f.title:SetPoint("TOPLEFT", 16, -14)
         f.close = Theme.Button(f, "Close", 70); f.close:SetPoint("TOPRIGHT", -12, -12)
@@ -553,7 +615,7 @@ function Theme.Report(kind, report, name)
             b.dot = b:CreateTexture(nil, "OVERLAY"); b.dot:SetSize(10, 10); b.dot:SetPoint("LEFT", 6, 0)
             b.fs = b:CreateFontString(nil, "OVERLAY", "HousemateBody"); b.fs:SetPoint("LEFT", 24, 0); b.fs:SetJustifyH("LEFT")
             b:SetScript("OnClick", function() f.picked = i; f:Update() end)
-            b:SetScript("OnEnter", function() b.fs:SetTextColor(1, 1, 1) end)
+            b:SetScript("OnEnter", function() b.fs:SetTextColor(Theme.RGB(Theme.LINK)) end)
             b:SetScript("OnLeave", function() f:Update() end)
             f.choice[i] = b
         end
@@ -563,7 +625,7 @@ function Theme.Report(kind, report, name)
         f.answer:SetScript("OnTextChanged", function() f:Update() end)
         f.linkHead = head()
         f.url = input(f)
-        f.url:SetTextColor(Theme.RGB(Theme.LINK))
+        Theme.TextColor(f.url, "LINK")
         f.url:SetScript("OnEditFocusGained", function(b) b:HighlightText() end)
         f.url:SetScript("OnMouseUp", function(b) b:HighlightText() end)
         f.url:SetScript("OnTextChanged", function(b, user) if user then b:SetText(f.link or ""); b:HighlightText() end end)
@@ -588,9 +650,10 @@ function Theme.Report(kind, report, name)
             local F = FORMS[self.kind]
             for i, b in ipairs(self.choice) do
                 local on = self.picked == i
-                b.dot:SetColorTexture(on and a[1] or 0.3, on and a[2] or 0.32, on and a[3] or 0.38, 1)
+                local dot = on and Theme.accentRGB or Theme.control
+                b.dot:SetColorTexture(dot[1], dot[2], dot[3], 1)
                 b.dot:SetSize(on and 12 or 8, on and 12 or 8)
-                b.fs:SetTextColor(Theme.RGB(on and "FFFFFF" or "C9CED6"))
+                b.fs:SetTextColor(Theme.RGB(on and Theme.text or Theme.muted))
             end
             local said = strtrim(self.answer:GetText() or "")
             self.hint:SetShown((self.answer:GetText() or "") == "")

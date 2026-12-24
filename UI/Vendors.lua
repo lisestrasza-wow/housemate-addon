@@ -144,23 +144,23 @@ function VendorsView.Create(parent, tabsFrame)
     sideScroll:SetScrollChild(side)
     self.side = side
     self.sideRows = {}
-    local line = f:CreateTexture(nil, "ARTWORK"); line:SetColorTexture(T.line[1], T.line[2], T.line[3], 1); line:SetWidth(1)
-    line:SetPoint("TOPLEFT", SIDE_W, 0); line:SetPoint("BOTTOMLEFT", SIDE_W, 1)
+    local line = f:CreateTexture(nil, "ARTWORK"); T.Solid(line, "line"); line:SetWidth(1)
+    line:SetPoint("TOPLEFT", SIDE_W, 0); line:SetPoint("BOTTOMLEFT", SIDE_W, 8)
 
     -- right: the selected vendor
     local det = CreateFrame("Frame", nil, f)
     T.Flat(det, T.panel, T.line, 12)
     det:SetPoint("TOPRIGHT", -10, -10); det:SetPoint("BOTTOMRIGHT", -10, 12); det:SetWidth(DETAIL_W)
     self.det = det
-    det.name = det:CreateFontString(nil, "OVERLAY", "HousemateLarge"); det.name:SetPoint("TOPLEFT", 14, -14); det.name:SetTextColor(1, 1, 1)
-    det.sub = det:CreateFontString(nil, "OVERLAY", "HousemateSmall"); det.sub:SetPoint("TOPLEFT", det.name, "BOTTOMLEFT", 0, -4); det.sub:SetTextColor(T.RGB(T.muted))
+    det.name = det:CreateFontString(nil, "OVERLAY", "HousemateLarge"); det.name:SetPoint("TOPLEFT", 14, -14)
+    det.sub = det:CreateFontString(nil, "OVERLAY", "HousemateSmall"); det.sub:SetPoint("TOPLEFT", det.name, "BOTTOMLEFT", 0, -4); T.TextColor(det.sub, "muted")
     det.where = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.where:SetPoint("TOPLEFT", det.sub, "BOTTOMLEFT", 0, -10)
     det.where:SetJustifyH("LEFT"); det.where:SetWidth(DETAIL_W - 90)
     det.copyName = T.CopyButton(det); det.copyName:SetPoint("TOPRIGHT", -14, -16)
     det.copyWhere = T.CopyButton(det); det.copyWhere:SetPoint("TOPRIGHT", det.copyName, "BOTTOMRIGHT", 0, -32)
     det.line = T.Divider(det); det.line:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", 0, -18); det.line:SetPoint("RIGHT", det, "RIGHT", -14, 0)
     det.dirLabel = det:CreateFontString(nil, "OVERLAY", "HousemateTag"); det.dirLabel:SetPoint("TOPLEFT", det.line, "BOTTOMLEFT", 0, -8)
-    det.dirLabel:SetTextColor(T.RGB(T.label))
+    T.TextColor(det.dirLabel, "label")
     det.dir = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.dir:SetPoint("TOPLEFT", det.dirLabel, "BOTTOMLEFT", 0, -6)
     det.dir:SetWidth(DETAIL_W - 28); det.dir:SetJustifyH("LEFT"); det.dir:SetSpacing(4)
     det.preview = ns.ItemPanel.NewPreview(det, 190)
@@ -169,7 +169,7 @@ function VendorsView.Create(parent, tabsFrame)
     det.view:SetPoint("TOPLEFT", det.preview, "BOTTOMLEFT", 0, -8); det.view:SetPoint("TOPRIGHT", det.preview, "BOTTOMRIGHT", 0, -8)
     det.view:SetScript("OnClick", function() if self.previewEntry then ns.Browser.Reveal(self.previewEntry) end end)
     det.label = det:CreateFontString(nil, "OVERLAY", "HousemateTag"); det.label:SetPoint("TOPLEFT", det.view, "BOTTOMLEFT", 0, -12)
-    det.label:SetText("DECOR SOLD HERE"); det.label:SetTextColor(T.RGB(T.label))
+    det.label:SetText("DECOR SOLD HERE"); T.TextColor(det.label, "label")
     local scroll = CreateFrame("ScrollFrame", nil, det, "ScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", det.label, "BOTTOMLEFT", 0, -6)
     scroll:SetPoint("BOTTOMRIGHT", -26, 52)
@@ -218,9 +218,9 @@ local function card(row, i)
     local c = row.cards[i]
     if c then return c end
     c = CreateFrame("Button", nil, row)
-    T.Flat(c, T.raised, { 0.24, 0.27, 0.32, 1 }, 8)
+    T.Flat(c, T.card, T.line, 8)
     c.fac = c:CreateTexture(nil, "OVERLAY"); c.fac:SetSize(16, 16); c.fac:SetPoint("TOPLEFT", 10, -10)
-    c.name = c:CreateFontString(nil, "OVERLAY", "HousemateBold"); c.name:SetPoint("LEFT", c.fac, "RIGHT", 6, 0); c.name:SetTextColor(1, 1, 1)
+    c.name = c:CreateFontString(nil, "OVERLAY", "HousemateBold"); c.name:SetPoint("LEFT", c.fac, "RIGHT", 6, 0)
     c.owned = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.owned:SetPoint("TOPRIGHT", -10, -12)
     c.thumbs = {}
     for t = 1, 8 do
@@ -234,12 +234,12 @@ local function card(row, i)
     c.pillSub:SetPoint("RIGHT", c, "RIGHT", -10, 0); c.pillSub:SetJustifyH("LEFT"); c.pillSub:SetWordWrap(false)
     c.bar = T.Bar(c, 4); c.bar:SetPoint("BOTTOMLEFT", 10, 8); c.bar:SetPoint("BOTTOMRIGHT", -10, 8)
     c:SetScript("OnEnter", function(s)
-        if not (s.v and VendorsView.selected == s.v) then s:SetBackdropBorderColor(T.hover[1], T.hover[2], T.hover[3], 1) end
+        if not (s.v and VendorsView.selected == s.v) then T.Ring(s, T.hover) end
     end)
     c:SetScript("OnLeave", function(s)
         local sel = s.v and VendorsView.selected == s.v
         local col = sel and T.accentRGB or T.line
-        s:SetBackdropBorderColor(col[1], col[2], col[3], 1)
+        T.Ring(s, col)
     end)
     row.cards[i] = c
     return c
@@ -263,14 +263,14 @@ function VendorsView:InitRow(row, d)
             row.logo:SetTexture(logo); row.logo:SetSize(64, 32); row.logo:ClearAllPoints(); row.logo:SetPoint("BOTTOMLEFT", 0, 2); row.logo:Show(); x = 70
         else row.logo:Hide() end
         row.label:SetFontObject("HousemateBold"); row.label:ClearAllPoints(); row.label:SetPoint("BOTTOMLEFT", x, 8)
-        row.label:SetText(d.text:upper()); row.label:SetTextColor(1, 1, 1); row.label:Show()
+        row.label:SetText(d.text:upper()); row.label:SetTextColor(T.RGB(T.text)); row.label:Show()
         row.count:ClearAllPoints(); row.count:SetPoint("BOTTOMRIGHT", -4, 9); row.count:SetText(d.count); row.count:Show()
         row.line:ClearAllPoints(); row.line:SetPoint("BOTTOMLEFT", 0, 2); row.line:SetPoint("BOTTOMRIGHT", 0, 2); row.line:Show()
         return
     end
     if d.kind == "zone" then
         row.label:SetFontObject("HousemateBody"); row.label:ClearAllPoints(); row.label:SetPoint("BOTTOMLEFT", 2, 4)
-        row.label:SetText(d.text); row.label:SetTextColor(0.84, 0.83, 0.80); row.label:Show()
+        row.label:SetText(d.text); row.label:SetTextColor(T.RGB(T.text)); row.label:Show()
         return
     end
     local w = (self.mid:GetWidth() - GAP) / 2
@@ -310,7 +310,7 @@ function VendorsView:InitRow(row, d)
         c.bar:SetProgress(pr)
         local sel = VendorsView.selected == v
         local col = sel and T.accentRGB or T.line
-        c:SetBackdropBorderColor(col[1], col[2], col[3], 1)
+        T.Ring(c, col)
         c:SetScript("OnClick", function() VendorsView.selected = v; self:Refresh(self.query) end)
         c:Show()
     end
@@ -324,9 +324,9 @@ function VendorsView:Row(i)
     if not r then
         r = CreateFrame("Button", nil, self.side)
         r:SetHeight(28)
-        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(0.13, 0.15, 0.18, 1)
+        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); T.Solid(r.bg, "active")
         r.bar = r:CreateTexture(nil, "ARTWORK"); r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(2)
-        r.bar:SetColorTexture(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3], 1)
+        T.Solid(r.bar, "activeLine")
         r.dot = r:CreateTexture(nil, "OVERLAY"); r.dot:SetSize(8, 8); r.dot:SetPoint("LEFT", 6, 0)
         r.label = r:CreateFontString(nil, "OVERLAY", "HousemateBody"); r.label:SetJustifyH("LEFT")
         r.count = r:CreateFontString(nil, "OVERLAY", "HousemateMuted"); r.count:SetPoint("RIGHT", -6, 0)
@@ -349,10 +349,11 @@ function VendorsView:BuildSide(counts, exps)
         r.line:SetShown(header == true)
         if on then r.bg:Show(); r.bar:Show() else r.bg:Hide(); r.bar:Hide() end
         r.label:ClearAllPoints()
-        if type(dot) == "string" and T.SetStatusIcon(r.dot, dot) then r.dot:SetSize(15, 15); r.label:SetPoint("LEFT", 26, 0)
+        if type(dot) == "string" and T.SetStatusIcon(r.dot, dot, not on) then r.dot:SetSize(15, 15); r.label:SetPoint("LEFT", 26, 0)
         elseif type(dot) == "table" then r.dot:SetColorTexture(dot[1], dot[2], dot[3], 1); r.dot:Show(); r.label:SetPoint("LEFT", 20, 0)
         else r.dot:Hide(); r.label:SetPoint("LEFT", 6, 0) end
         r.label:SetPoint("RIGHT", -40, 0)
+        r.count:SetTextColor(T.RGB(on and T.activeText or T.muted))
         if header then
             r.label:SetFontObject("HousemateTag"); r.label:SetText(text:upper()); r.label:SetTextColor(T.RGB(T.label))
             if text == "Status" then r.count:SetText(""); r:SetScript("OnClick", nil); collapsedSide[text] = nil -- always open, like Catalog
@@ -361,7 +362,7 @@ function VendorsView:BuildSide(counts, exps)
                 r:SetScript("OnClick", function() collapsedSide[text] = not collapsedSide[text]; self:Refresh(self.query) end)
             end
             return not collapsedSide[text]
-        else r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and "FFFFFF" or "D6D3CC"))
+        else r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and T.activeText or T.text))
         end
         r.count:SetText(count and T.Number(count) or "")
         r:SetScript("OnClick", onClick)
@@ -445,7 +446,7 @@ function VendorsView:ShowVendor(v)
         local label = (req and req.label) or v.note
         local when = (on and st and st.ends and (T.Color("good", "on now") .. ", until " .. ns.Events.FormatTime(st.ends))) or (on == false and (T.Color("restrict", "not on now") .. (st and st.next and (", next " .. ns.Events.FormatTime(st.next)) or ""))) or ""
         if st and (st.ends or st.next) then when = when .. "  |cff" .. T.muted .. ns.Events.ClockName():lower() .. "|r" end
-         where = where .. "\n" .. (req and T.Atlas(T.ATLAS.clock, 14) and (T.Atlas(T.ATLAS.clock, 14) .. " ") or "") .. "|cffffffff" .. label .. "|r" .. (when ~= "" and ("  " .. when) or "")
+         where = where .. "\n" .. (req and T.Atlas(T.ATLAS.clock, 14) and (T.Atlas(T.ATLAS.clock, 14) .. " ") or "") .. "|cff" .. T.text .. label .. "|r" .. (when ~= "" and ("  " .. when) or "")
     end
     det.where:SetText(where)
     det.copyName:Show(); det.copyName:SetScript("OnClick", function() T.Copy(v.name) end)
@@ -484,9 +485,9 @@ function VendorsView:ShowVendor(v)
             r.name = r:CreateFontString(nil, "OVERLAY", "HousemateBody"); r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0); r.name:SetJustifyH("LEFT")
             r.status = r:CreateFontString(nil, "OVERLAY", "HousemateTag"); r.status:SetPoint("RIGHT", -4, 0); r.status:SetJustifyH("RIGHT")
             r.name:SetPoint("RIGHT", r.status, "LEFT", -8, 0)
-            r.hl = r:CreateTexture(nil, "BACKGROUND"); r.hl:SetAllPoints(); r.hl:SetColorTexture(0.114, 0.094, 0.220, 1); r.hl:Hide()
+            r.hl = r:CreateTexture(nil, "BACKGROUND"); r.hl:SetAllPoints(); T.Solid(r.hl, "soft"); r.hl:Hide()
             r.sel = r:CreateTexture(nil, "ARTWORK"); r.sel:SetPoint("TOPLEFT"); r.sel:SetPoint("BOTTOMLEFT"); r.sel:SetWidth(2)
-            r.sel:SetColorTexture(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3], 1); r.sel:Hide()
+            T.Solid(r.sel, "activeLine"); r.sel:Hide()
             r:SetScript("OnClick", function(s) if s.entry then self.previewEntry = s.entry; self:ShowVendor(VendorsView.selected) end end)
             r:SetScript("OnDoubleClick", function(s) if s.entry then ns.Browser.Reveal(s.entry) end end)
             r:SetScript("OnEnter", function(s)
@@ -502,8 +503,7 @@ function VendorsView:ShowVendor(v)
         local info = entry.info
         r.entry = entry
         if info.iconTexture then r.icon:SetTexture(info.iconTexture) elseif info.iconAtlas then r.icon:SetAtlas(info.iconAtlas) end
-        local q = info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
-        r.name:SetText((q and q.hex or "") .. (info.name or "") .. "|r")
+        r.name:SetText(T.QualityHex(info.quality) .. (info.name or "") .. "|r")
         local b = ns.Browser.Bucket(entry)
         if b ~= "collected" then missing[#missing + 1] = entry.recordID end
         local s2 = T.STATUS[b]

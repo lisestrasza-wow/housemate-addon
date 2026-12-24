@@ -1,5 +1,5 @@
 -- Housemate: the main window (V3 design).
--- Top bar: title, search, character, sort, close. Tabs under it. Left: filters
+-- Top bar: title, search, character, sort, Settings, close. Tabs under it. Left: filters
 -- (Status first, Character answers come from the top bar). Middle: the catalog
 -- as big tiles, with a reputation strip when one character is picked. Right:
 -- details. Move by the title bar, resize from the corner; both are saved.
@@ -11,7 +11,7 @@ ns.Browser = Browser
 
 local DEFAULT_W, DEFAULT_H, MIN_W, MIN_H = 1280, 760, 1040, 620
 local SIDE_W, GAP, MIN_TILE = 240, 12, 150
-local TOP_H, TABS_H = 50, 38
+local HEADER_H, TABS_H, EDGE = 44, 32, 10 -- EDGE: from the window's border to its contents
 
 Browser.useModels = true
 local frame, search, panel, scrollBox, scrollBar, side, sideContent, charDrop, sortDrop
@@ -288,7 +288,7 @@ end
 ---------------------------------------------------------------------------
 local PILL = { good = { 0.09, 0.21, 0.15 }, warn = { 0.23, 0.18, 0.09 }, restrict = { 0.23, 0.11, 0.11 }, neutral = { 0.13, 0.15, 0.18 }, other = { 0.086, 0.165, 0.239 } }
 
-local TILE_BORDER = { 0.24, 0.27, 0.32, 1 }
+local TILE_BORDER = T.line
 
 -- A tag: rounded, coloured, optional icon. kind = status kind or a source kind.
 local function makeTag(parent)
@@ -334,7 +334,7 @@ local function setupTile(tile)
     T.Flat(tile, T.tile, TILE_BORDER, 8)
     -- a soft spotlight behind the item and a faint top edge, so the item sits in a lit frame
     tile.glow = tile:CreateTexture(nil, "BACKGROUND", nil, -5)
-    tile.glow:SetTexture(T.MEDIA .. "glow"); tile.glow:SetVertexColor(0.58, 0.53, 0.90, 0.16)
+    tile.glow:SetTexture(T.MEDIA .. "glow"); T.OnTheme(function() tile.glow:SetVertexColor(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3], 0.16) end)
     tile.glow:SetPoint("TOPLEFT", 6, -6); tile.glow:SetPoint("BOTTOMRIGHT", -6, 30)
     tile.shine = tile:CreateTexture(nil, "BORDER", nil, -6)
     tile.shine:SetColorTexture(1, 1, 1, 0.05); tile.shine:SetHeight(1)
@@ -376,7 +376,7 @@ local function setupTile(tile)
     tile.faction = tile:CreateTexture(nil, "OVERLAY"); tile.faction:SetSize(22, 22); tile.faction:SetPoint("TOPRIGHT", -8, -8)
     tile:SetScript("OnClick", function(self) if self.entry then Browser.Select(self.entry) end end)
     tile:SetScript("OnEnter", function(self)
-        if not (panel and panel.entry == self.entry) then self:SetBackdropBorderColor(T.hover[1], T.hover[2], T.hover[3], 1) end
+        if not (panel and panel.entry == self.entry) then T.Ring(self, T.hover) end
         if not self.entry or T.PopupOpen() then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(self.entry.info.name or "", 1, 1, 1)
@@ -387,7 +387,7 @@ local function setupTile(tile)
         GameTooltip:Hide()
         local sel = panel and panel.entry == self.entry
         local c = sel and T.accentRGB or TILE_BORDER
-        self:SetBackdropBorderColor(c[1], c[2], c[3], 1)
+        T.Ring(self, c)
     end)
 end
 
@@ -447,7 +447,7 @@ local function fillTile(tile, entry)
     tile.tip = tip
     local sel = panel and panel.entry == entry
     local c = sel and T.accentRGB or TILE_BORDER
-    tile:SetBackdropBorderColor(c[1], c[2], c[3], 1)
+    T.Ring(tile, c)
     tile:Show()
 end
 
@@ -488,21 +488,21 @@ local function sideRow(kind)
     if not r then
         r = CreateFrame("Button", nil, sideContent)
         r:SetHeight(28)
-        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(0.13, 0.15, 0.18, 1)
+        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints()
         r.bar = r:CreateTexture(nil, "ARTWORK"); r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(2)
-        r.bar:SetColorTexture(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3], 1)
+        T.Solid(r.bar, "activeLine")
         r.dot = r:CreateTexture(nil, "OVERLAY"); r.dot:SetSize(10, 10)
         r.label = r:CreateFontString(nil, "OVERLAY", "HousemateBody")
         r.label:SetJustifyH("LEFT")
         r.count = r:CreateFontString(nil, "OVERLAY", "HousemateMuted")
         r.count:SetPoint("RIGHT", -6, 0)
-        r:SetScript("OnEnter", function(self) if not self.on then self.bg:SetColorTexture(0.11, 0.12, 0.15, 1); self.bg:Show() end end)
+        r:SetScript("OnEnter", function(self) if not self.on then self.bg:SetColorTexture(unpack(T.hoverFill)); self.bg:Show() end end)
         r:SetScript("OnLeave", function(self) if not self.on then self.bg:Hide() end end)
         r.src = r:CreateTexture(nil, "OVERLAY"); r.src:SetSize(16, 16)
         r.prog = CreateFrame("StatusBar", nil, r); r.prog:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); r.prog:SetMinMaxValues(0, 1)
         r.prog:SetHeight(3); r.prog:SetPoint("BOTTOMLEFT", 6, 2); r.prog:SetPoint("BOTTOMRIGHT", -6, 2)
-        r.prog:SetStatusBarColor(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3])
-        local pbg = r.prog:CreateTexture(nil, "BACKGROUND"); pbg:SetAllPoints(); pbg:SetColorTexture(0.15, 0.16, 0.19, 1)
+        T.OnTheme(function() r.prog:SetStatusBarColor(unpack(T.accentRGB)) end)
+        local pbg = r.prog:CreateTexture(nil, "BACKGROUND"); pbg:SetAllPoints(); T.Solid(pbg, "track")
         rowPool[rowUsed] = r
     end
     r:ClearAllPoints()
@@ -519,10 +519,10 @@ end
 
 local function setRow(r, text, count, on, indent, dotRGB, atlas, header, stKey)
     r.on = on
-    if on then r.bg:SetColorTexture(0.13, 0.15, 0.18, 1); r.bg:Show(); r.bar:Show() else r.bg:Hide(); r.bar:Hide() end
+    if on then r.bg:SetColorTexture(unpack(T.active)); r.bg:Show(); r.bar:Show() else r.bg:Hide(); r.bar:Hide() end
     r.label:ClearAllPoints()
     local x = 6 + (indent or 0)
-    if stKey and T.SetStatusIcon(r.dot, stKey) then r.dot:SetSize(15, 15); x = x + 19
+    if stKey and T.SetStatusIcon(r.dot, stKey, not on) then r.dot:SetSize(15, 15); x = x + 19
     elseif atlas and T.HasAtlas(atlas) then r.dot:SetAtlas(atlas); r.dot:SetVertexColor(1, 1, 1); r.dot:SetSize(14, 14); r.dot:Show(); x = x + 18
     elseif dotRGB then r.dot:SetColorTexture(dotRGB[1], dotRGB[2], dotRGB[3], 1); r.dot:SetSize(8, 8); r.dot:Show(); x = x + 14
     else r.dot:Hide() end
@@ -532,9 +532,10 @@ local function setRow(r, text, count, on, indent, dotRGB, atlas, header, stKey)
     if header then
         r.label:SetFontObject("HousemateTag"); r.label:SetText(text:upper()); r.label:SetTextColor(T.RGB(T.label))
     else
-        r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and "FFFFFF" or "D6D3CC"))
+        r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and T.activeText or T.text))
     end
     r.count:SetText(count and T.Number(count) or "")
+    r.count:SetTextColor(T.RGB(on and T.activeText or T.muted))
 end
 
 -- A collection bar under a row: owned / total.
@@ -717,7 +718,7 @@ end
 ---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
-local SORTS = { { "canGet", "Can get now first" }, { "closest", "Closest to getting" }, { "name", "Name A–Z" }, { "expansion", "Expansion" }, { "best", "Best match" } }
+local SORTS = { { "canGet", "Can Get Now First" }, { "closest", "Closest to Getting" }, { "name", "Name A–Z" }, { "expansion", "Expansion" }, { "best", "Best Match" } }
 
 local function saveWindow()
     local w = ns.App.window
@@ -735,12 +736,12 @@ local function layout()
         filterBar:SetPoint("TOPLEFT", gridArea, "TOPLEFT", 12, -10); filterBar:SetPoint("RIGHT", gridArea, "RIGHT", -12, 0)
         if filterBar:IsShown() then chipsH = filterBar:GetHeight() + 12 end
     end
-    local availW = frame:GetWidth() - SIDE_W - panelW - 24 - 20 - 16
+    local availW = frame:GetWidth() - SIDE_W - panelW - EDGE - 24 - 20 - 16
     cols = math.max(2, math.floor((availW + GAP) / (MIN_TILE + GAP)))
     tileW = math.floor((availW - GAP * (cols - 1)) / cols)
     scrollBox:ClearAllPoints()
     scrollBox:SetPoint("TOPLEFT", gridArea, "TOPLEFT", 12, -(12 + chipsH))
-    scrollBox:SetPoint("BOTTOMLEFT", gridArea, "BOTTOMLEFT", 12, 22)
+    scrollBox:SetPoint("BOTTOMLEFT", gridArea, "BOTTOMLEFT", 12, 28)
     scrollBox:SetWidth(availW)
 end
 
@@ -795,94 +796,80 @@ local function charLabel()
         end
         ns.App.forKey = "warband"
     end
-    return "All characters"
+    return "All Characters"
 end
 
-local function dropdown(parent, width, gen)
-    local b = T.Button(parent, "", width)
-    b.text:ClearAllPoints(); b.text:SetPoint("LEFT", 10, 0); b.text:SetPoint("RIGHT", -22, 0); b.text:SetJustifyH("LEFT")
-    -- a small down-pointing chevron drawn from two lines (no font glyph needed)
-    local l1 = b:CreateLine(nil, "OVERLAY"); l1:SetThickness(1.5); l1:SetColorTexture(0.55, 0.58, 0.63, 1)
-    l1:SetStartPoint("RIGHT", -16, 2); l1:SetEndPoint("RIGHT", -12, -2)
-    local l2 = b:CreateLine(nil, "OVERLAY"); l2:SetThickness(1.5); l2:SetColorTexture(0.55, 0.58, 0.63, 1)
-    l2:SetStartPoint("RIGHT", -12, -2); l2:SetEndPoint("RIGHT", -8, 2)
-    b:SetScript("OnClick", function(self) MenuUtil.CreateContextMenu(self, gen) end)
-    return b
+-- Everyone at once, then each character with its faction.
+local function charItems()
+    local items = { { key = "warband", text = "All Characters" } }
+    for _, c in ipairs(ns.App.Characters()) do
+        items[#items + 1] = { key = c.key, text = (T.Atlas(T.ATLAS[c.faction or ""] or "", 14) or "") .. " " .. (c.name or "") .. (c.isMe and " (You)" or "") }
+    end
+    return items
+end
+local function sortItems()
+    local items = {}
+    for i, s in ipairs(SORTS) do items[i] = { key = s[1], text = s[2] } end
+    return items
+end
+-- What the two dropdowns in the title bar say.
+local function labelDrops()
+    charDrop:SetText(charLabel())
+    charDrop.selected = ns.App.forKey
+    for _, s in ipairs(SORTS) do if s[1] == sortBy then sortDrop:SetText(s[2]) end end
+    sortDrop.selected = sortBy
 end
 
 local function build()
-    frame = CreateFrame("Frame", "HousemateBrowser", UIParent)
-    frame:Hide() -- new frames start shown; Toggle/Show decide when it opens
-    T.Flat(frame, T.bg, T.line, 12)
+    local theme = ns.theme
     local saved = ns.App.window or {}
-    frame:SetSize(saved.w or DEFAULT_W, saved.h or DEFAULT_H)
-    if saved.point then frame:SetPoint(saved.point, UIParent, saved.rel or saved.point, saved.x or 0, saved.y or 0)
-    else frame:SetPoint("CENTER") end
-    frame:SetFrameStrata("HIGH"); frame:SetToplevel(true)
-    frame:SetMovable(true); frame:SetResizable(true)
+    -- starts hidden; Toggle/Show decide when it opens
+    frame = theme:CreateWindow({
+        name = "HousemateBrowser", title = "Housemate", icon = T.MEDIA .. "housemate_64",
+        width = saved.w or DEFAULT_W, height = saved.h or DEFAULT_H, strata = "HIGH", escape = true,
+    })
+    if saved.point then
+        frame:ClearAllPoints()
+        frame:SetPoint(saved.point, UIParent, saved.rel or saved.point, saved.x or 0, saved.y or 0)
+    end
+    frame:SetResizable(true)
     frame:SetResizeBounds(MIN_W, MIN_H)
-    frame:SetClampedToScreen(true)
-    frame:EnableMouse(true)
-    tinsert(UISpecialFrames, "HousemateBrowser")
 
-    -- top bar (drag to move)
-    local top = CreateFrame("Frame", nil, frame)
-    T.Flat(top, { 0.086, 0.098, 0.118, 1 }, { 0.086, 0.098, 0.118, 1 }, 12)
-    top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT"); top:SetHeight(TOP_H)
-    top:EnableMouse(true); top:RegisterForDrag("LeftButton")
-    top:SetScript("OnDragStart", function() frame:StartMoving() end)
-    top:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); saveWindow() end)
-    local logo = top:CreateTexture(nil, "ARTWORK")
-    logo:SetSize(30, 30); logo:SetPoint("LEFT", 10, 0)
-    logo:SetTexture(T.MEDIA .. "housemate_64")
-    local title = top:CreateFontString(nil, "OVERLAY", "HousemateTitle")
-    title:SetPoint("LEFT", logo, "RIGHT", 6, 0)
-    title:SetText("Housemate")
-    title:SetTextColor(T.RGB(T.accent))
-    local version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(addonName, "Version")) or ""
-    local ver = top:CreateFontString(nil, "OVERLAY", "HousemateMuted")
-    ver:SetPoint("LEFT", title, "RIGHT", 8, -1)
-    ver:SetText(version)
-    local close = T.Button(top, "X", 28)
-    close:SetPoint("RIGHT", -10, 0)
-    close:SetScript("OnClick", function() frame:Hide() end)
-    sortDrop = dropdown(top, 190, function(_, root)
-        for _, s in ipairs(SORTS) do
-            root:CreateRadio(s[2], function() return sortBy == s[1] end, function() sortBy = s[1]; Browser.Refresh() end)
-        end
-    end)
-    sortDrop:SetPoint("RIGHT", close, "LEFT", -10, 0)
-    charDrop = dropdown(top, 190, function(_, root)
-        root:CreateRadio("All characters", function() return ns.App.forKey == "warband" end, function() setFor("warband") end)
-        root:CreateDivider()
-        for _, c in ipairs(ns.App.Characters()) do
-            local label = (T.Atlas(T.ATLAS[c.faction or ""] or "", 14) or "") .. " " .. (c.name or "") .. (c.isMe and " (you)" or "")
-            root:CreateRadio(label, function() return ns.App.forKey == c.key end, function() setFor(c.key) end)
-        end
-    end)
+    -- title bar (drag to move): name, version, search, character, sort, Settings, close
+    local top = frame.header
+    top:SetHeight(HEADER_H)
+    top:HookScript("OnDragStop", saveWindow)
+    top.icon:SetSize(28, 28)
+    top.title:SetFont(STANDARD_TEXT_FONT, 17, "")
+    top.title:SetPoint("LEFT", 42, 0)
+    frame.close:SetSize(26, 26)
+    local ver = theme:CreateText(top, 11, "text2")
+    ver:SetPoint("LEFT", top.title, "RIGHT", 8, -1)
+    ver:SetText((C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(addonName, "Version")) or "")
+    local settings = theme:CreateButton(top, { text = "Settings", width = 74, height = 26, onClick = function() ns.Settings.Toggle(frame) end })
+    settings:SetPoint("RIGHT", frame.close, "LEFT", -8, 0)
+    sortDrop = theme:CreateDropdown(top, { width = 160, height = 26, items = sortItems,
+        onSelect = function(key) sortBy = key; Browser.Refresh() end })
+    sortDrop:SetPoint("RIGHT", settings, "LEFT", -8, 0)
+    charDrop = theme:CreateDropdown(top, { width = 180, height = 26, items = charItems, onSelect = setFor })
     charDrop:SetPoint("RIGHT", sortDrop, "LEFT", -8, 0)
-    -- search: same height and look as the dropdowns next to it
-    search = CreateFrame("EditBox", nil, top)
-    T.Flat(search, { 0.059, 0.067, 0.078, 1 }, T.line, 8)
-    search:SetHeight(30)
+    labelDrops()
+
+    search = theme:CreateField(top, { height = 26, onEnter = function() search:ClearFocus() end })
     search:SetPoint("LEFT", ver, "RIGHT", 18, 0)
     search:SetPoint("RIGHT", charDrop, "LEFT", -12, 0)
-    search:SetAutoFocus(false)
-    search:SetFontObject("HousemateBody")
-    search:SetTextInsets(32, 30, 0, 0)
-    local mag = search:CreateTexture(nil, "OVERLAY"); mag:SetSize(15, 15); mag:SetPoint("LEFT", 10, 0)
+    search:SetFont(STANDARD_TEXT_FONT, 13, "")
+    search:SetTextInsets(30, 28, 0, 0)
+    local mag = search:CreateTexture(nil, "OVERLAY"); mag:SetSize(14, 14); mag:SetPoint("LEFT", 10, 0)
     if T.HasAtlas("common-search-magnifyingglass") then mag:SetAtlas("common-search-magnifyingglass") else mag:Hide() end
-    search.ph = search:CreateFontString(nil, "OVERLAY", "HousemateMuted"); search.ph:SetPoint("LEFT", 32, 0)
+    search.ph = theme:CreateText(search, 12, "text2"); search.ph:SetPoint("LEFT", 30, 0)
     search.ph:SetText("Search decor, vendor, zone")
-    search.clear = CreateFrame("Button", nil, search); search.clear:SetSize(22, 22); search.clear:SetPoint("RIGHT", -5, 0)
-    search.clear.t = search.clear:CreateFontString(nil, "OVERLAY", "HousemateMuted"); search.clear.t:SetPoint("CENTER"); search.clear.t:SetText("x")
-    search.clear:SetScript("OnClick", function() search:SetText(""); search:ClearFocus() end)
+    search.clear = theme:CreateButton(search, { kind = "text", icon = LibStub("LibLiseUI-1.0").media .. "Close", plainIcon = true,
+        width = 20, height = 20, tooltip = "Clear Search", onClick = function() search:SetText(""); search:ClearFocus() end })
+    search.clear:SetPoint("RIGHT", -4, 0)
     search.clear:Hide()
-    search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    search:SetScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3], 1) end)
-    search:SetScript("OnEditFocusLost", function(self) self:SetBackdropBorderColor(T.line[1], T.line[2], T.line[3], 1) end)
-    search:SetScript("OnTextChanged", function(self)
+    -- also when the text is changed from code, so not the field's own onChange
+    search:HookScript("OnTextChanged", function(self)
         local txt = self:GetText() or ""
         self.ph:SetShown(txt == ""); self.clear:SetShown(txt ~= "")
         query = txt:lower()
@@ -894,51 +881,35 @@ local function build()
     end)
 
     -- tabs (Wishlist arrives in a later stage)
-    local tabs = CreateFrame("Frame", nil, frame)
-    tabs:SetPoint("TOPLEFT", top, "BOTTOMLEFT"); tabs:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT"); tabs:SetHeight(TABS_H)
-    local tline = tabs:CreateTexture(nil, "ARTWORK"); tline:SetColorTexture(T.line[1], T.line[2], T.line[3], 1); tline:SetHeight(1)
-    tline:SetPoint("BOTTOMLEFT"); tline:SetPoint("BOTTOMRIGHT")
-    local x = 10
-    Browser.tabs = {}
-    for _, name in ipairs({ "Catalog", "Vendors", "Reputation", "Wishlist" }) do
-        local t = CreateFrame("Button", nil, tabs)
-        t:SetHeight(TABS_H)
-        t.fs = t:CreateFontString(nil, "OVERLAY", "HousemateBody")
-        t.fs:SetPoint("CENTER")
-        t.fs:SetText(name)
-        t:SetWidth(t.fs:GetStringWidth() + 32)
-        t:SetPoint("BOTTOMLEFT", x, 0)
-        x = x + t:GetWidth() + 2
-        t.u = t:CreateTexture(nil, "OVERLAY"); t.u:SetHeight(2); t.u:SetPoint("BOTTOMLEFT"); t.u:SetPoint("BOTTOMRIGHT")
-        t.name = name
-        if name == "Catalog" or name == "Vendors" or name == "Reputation" then
-            t:SetScript("OnClick", function() Browser.SetTab(name) end)
-        else
-            t:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); GameTooltip:SetText(name); GameTooltip:AddLine("Coming in the next test build.", 0.8, 0.8, 0.8); GameTooltip:Show()
-            end)
-            t:SetScript("OnLeave", GameTooltip_Hide)
-        end
-        Browser.tabs[#Browser.tabs + 1] = t
+    local tabs = theme:CreateTabs(frame, {
+        height = TABS_H, selected = "Catalog", onSelect = function(key) Browser.SetTab(key) end,
+        tabs = {
+            { key = "Catalog", text = "Catalog" }, { key = "Vendors", text = "Vendors" }, { key = "Reputation", text = "Reputation" },
+            { key = "Wishlist", text = "Wishlist", tooltip = "Wishlist", tooltipBody = "Coming in a later test build." },
+        },
+    })
+    tabs:SetPoint("TOPLEFT", frame, "TOPLEFT", EDGE, -(HEADER_H + 10)); tabs:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -EDGE, -(HEADER_H + 10))
+    for _, tab in ipairs(tabs.tabs) do
+        if tab.key == "Wishlist" then tab:SetMotionScriptsWhileDisabled(true); tab:SetUsable(false) end
     end
     Browser.tabsFrame = tabs
 
     -- left: filters
     side = CreateFrame("ScrollFrame", nil, frame, "ScrollFrameTemplate")
     side:SetPoint("TOPLEFT", tabs, "BOTTOMLEFT", 10, -10)
-    side:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 12)
+    side:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", EDGE + 10, 14)
     side:SetWidth(SIDE_W - 26)
     sideContent = CreateFrame("Frame", nil, side)
     sideContent:SetSize(SIDE_W - 26, 10)
     side:SetScrollChild(sideContent)
-    local sline = frame:CreateTexture(nil, "ARTWORK"); sline:SetColorTexture(T.line[1], T.line[2], T.line[3], 1); sline:SetWidth(1)
+    local sline = frame:CreateTexture(nil, "ARTWORK"); T.Solid(sline, "line"); sline:SetWidth(1)
     Browser.sideLine = sline
-    sline:SetPoint("TOPLEFT", tabs, "BOTTOMLEFT", SIDE_W, 0); sline:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", SIDE_W, 1)
+    sline:SetPoint("TOPLEFT", tabs, "BOTTOMLEFT", SIDE_W, 0); sline:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", EDGE + SIDE_W, 8)
 
     -- right: details
     panel = ns.ItemPanel.Create(frame)
-    panel.frame:SetPoint("TOPRIGHT", tabs, "BOTTOMRIGHT", -10, -10)
-    panel.frame:SetPoint("BOTTOMRIGHT", -10, 12)
+    panel.frame:SetPoint("TOPRIGHT", tabs, "BOTTOMRIGHT", 0, -10)
+    panel.frame:SetPoint("BOTTOMRIGHT", -EDGE, 12)
     panel.frame:SetWidth(ns.ItemPanel.WIDTH)
 
     -- middle: reputation strip + grid
@@ -954,7 +925,7 @@ local function build()
     view:SetElementInitializer("Frame", initRow)
     ScrollUtil.InitScrollBoxListWithScrollBar(scrollBox, scrollBar, view)
     countText = gridArea:CreateFontString(nil, "OVERLAY", "HousemateMuted")
-    countText:SetPoint("BOTTOMLEFT", 14, 6)
+    countText:SetPoint("BOTTOMLEFT", 14, 10)
     -- the filters you picked, as chips you can remove one by one
     filterBar = CreateFrame("Frame", nil, gridArea)
     filterBar:SetHeight(30); filterBar.chips = {}
@@ -963,13 +934,13 @@ local function build()
     -- resize grip (Blizzard's chat size-grabber textures)
     local grip = CreateFrame("Button", nil, frame)
     grip:SetSize(16, 16)
-    grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    grip:SetPoint("BOTTOMRIGHT", -4, 4)
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
     grip:SetScript("OnMouseDown", function() frame:StartSizing("BOTTOMRIGHT") end)
     grip:SetScript("OnMouseUp", function() frame:StopMovingOrSizing(); saveWindow(); onSize() end)
-    frame:SetScript("OnSizeChanged", onSize)
+    frame:HookScript("OnSizeChanged", onSize)
 
     -- Blizzard's own tag groups (tags are keyed by tag ID)
     tagGroups = {}
@@ -984,25 +955,22 @@ local function build()
     end
     -- one line in the middle when there's nothing to show yet, or nothing matches
     Browser.message = frame:CreateFontString(nil, "OVERLAY", "HousemateBody")
-    Browser.message:SetPoint("CENTER", gridArea, "CENTER"); Browser.message:SetTextColor(T.RGB(T.muted))
+    Browser.message:SetPoint("CENTER", gridArea, "CENTER"); T.TextColor(Browser.message, "muted")
     Browser.message:Hide()
-    frame:SetScript("OnHide", function() T.ClosePopups(); ns.App.Release() end)
+    frame:HookScript("OnHide", function() T.ClosePopups(); ns.Settings.Hide(); ns.App.Release() end)
+    -- A new theme: the lists have colors inside their texts, so draw them again, once
+    -- you stop dragging in the color picker.
+    T.OnTheme(function()
+        Browser.painting = (Browser.painting or 0) + 1
+        local mine = Browser.painting
+        C_Timer.After(0.2, function() if mine == Browser.painting then Browser.Refresh() end end)
+    end)
     layout()
 end
 
 function Browser.IsShown() return frame and frame:IsShown() or false end
 
 local currentTab = "Catalog"
-local function paintTabs()
-    for _, t in ipairs(Browser.tabs or {}) do
-        if t.name == currentTab then
-            t.u:SetColorTexture(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3], 1); t.fs:SetTextColor(1, 1, 1)
-        else
-            t.u:SetColorTexture(0, 0, 0, 0); t.fs:SetTextColor(T.RGB(T.muted))
-        end
-    end
-end
-
 function Browser.SetTab(name)
     currentTab = name
     local catalog = name == "Catalog"
@@ -1016,7 +984,7 @@ function Browser.SetTab(name)
     end
     if Browser.vendorsView then Browser.vendorsView:SetShown(name == "Vendors") end
     if Browser.repView then Browser.repView:SetShown(name == "Reputation") end
-    paintTabs()
+    Browser.tabsFrame:Select(name)
     Browser.Refresh()
 end
 
@@ -1027,7 +995,6 @@ end
 
 function Browser.Refresh()
     if not (frame and frame:IsShown()) then return end
-    paintTabs()
     if not (ns.Catalog.ready and ns.App.lookups) then
         ns.App.ReadCatalog() -- does nothing while it's already being read
         say((ns.Catalog.reading or not ns.App.lookups) and "Reading Blizzard's decor catalog..." or "Blizzard's decor catalog isn't available right now. Try again in a moment.")
@@ -1039,13 +1006,12 @@ function Browser.Refresh()
     end
     say(nil)
     if currentTab == "Vendors" or currentTab == "Reputation" then
-        charDrop:SetLabel(charLabel())
+        labelDrops()
         local v = currentTab == "Vendors" and Browser.vendorsView or Browser.repView
         if v and v:Refresh(query) == 0 then say("Nothing matches these filters.") end
         return
     end
-    charDrop:SetLabel(charLabel())
-    for _, s in ipairs(SORTS) do if s[1] == sortBy then sortDrop:SetLabel(s[2]) end end
+    labelDrops()
     local list, counts = results()
     buildSide(counts)
     local hadH = filterBar:IsShown() and filterBar:GetHeight() or 0
@@ -1099,7 +1065,7 @@ function Browser.Select(entry)
     scrollBox:ForEachFrame(function(row)
         for _, tile in ipairs(row.tiles or {}) do
             local c = tile.entry == entry and T.accentRGB or TILE_BORDER
-            tile:SetBackdropBorderColor(c[1], c[2], c[3], 1)
+            T.Ring(tile, c)
         end
     end)
 end

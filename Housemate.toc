@@ -1,13 +1,15 @@
 ## Interface: 120107
 ## Title: Housemate
 ## Notes: Test build. /housemate or /hmate opens the window.
-## Version: 0.18.1-dev
+## Version: 0.19.0-dev
 ## Author: Miriam
 ## IconTexture: Interface\AddOns\Housemate\Media\housemate_64
 ## AddonCompartmentFunc: Housemate_OnAddonCompartmentClick
 ## SavedVariables: HousemateDB, Housemate_DevDB, DecorAppraisalDB
 ## OptionalDeps: TomTom
 
+Libs\LibStub\LibStub.lua
+Libs\LibLiseUI-1.0\LibLiseUI-1.0.xml
 Housemate_Data.lua
 Data\Corrections.lua
 Data\FactionLabels.lua
@@ -43,6 +45,7 @@ Main.lua
 UI\Theme.lua
 UI\ItemPanel.lua
 UI\Browser.lua
+UI\Settings.lua
 UI\Vendors.lua
 UI\Reputation.lua
 UI\MinimapButton.lua

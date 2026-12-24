@@ -287,6 +287,9 @@ loader:SetScript("OnEvent", function(self, event, name)
     App.window = saved.window
     App.forKey = saved.forKey or "warband"
     App.saved = saved
+    -- your theme and saved themes (Settings, see UI/Settings.lua)
+    if type(saved.appearance) ~= "table" then saved.appearance = {} end
+    ns.theme:LoadStore(saved.appearance)
     saved.learned = saved.learned or {}
     saved.learnedVendors = saved.learnedVendors or {}
     App.fixes.data.learned = saved.learned

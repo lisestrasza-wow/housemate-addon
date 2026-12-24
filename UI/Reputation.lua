@@ -248,8 +248,8 @@ function RepView.Create(parent, tabsFrame)
     side:SetSize(SIDE_W - 30, 10)
     sideScroll:SetScrollChild(side)
     self.side, self.sideRows = side, {}
-    local line = f:CreateTexture(nil, "ARTWORK"); line:SetColorTexture(T.line[1], T.line[2], T.line[3], 1); line:SetWidth(1)
-    line:SetPoint("TOPLEFT", SIDE_W, 0); line:SetPoint("BOTTOMLEFT", SIDE_W, 1)
+    local line = f:CreateTexture(nil, "ARTWORK"); T.Solid(line, "line"); line:SetWidth(1)
+    line:SetPoint("TOPLEFT", SIDE_W, 0); line:SetPoint("BOTTOMLEFT", SIDE_W, 8)
 
     -- right: details
     local det = CreateFrame("Frame", nil, f)
@@ -295,9 +295,9 @@ local function card(row, i)
     local c = row.cards[i]
     if c then return c end
     c = CreateFrame("Button", nil, row)
-    T.Flat(c, T.tile, { 0.24, 0.27, 0.32, 1 }, 8)
+    T.Flat(c, T.card, T.line, 8)
     c.fac = c:CreateTexture(nil, "OVERLAY"); c.fac:SetSize(16, 16); c.fac:SetPoint("TOPLEFT", 10, -11)
-    c.name = c:CreateFontString(nil, "OVERLAY", "HousemateBold"); c.name:SetTextColor(1, 1, 1); c.name:SetJustifyH("LEFT"); c.name:SetWordWrap(false)
+    c.name = c:CreateFontString(nil, "OVERLAY", "HousemateBold"); c.name:SetJustifyH("LEFT"); c.name:SetWordWrap(false)
     c.badge = c:CreateFontString(nil, "OVERLAY", "HousemateLabel")
     c.count = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.count:SetPoint("TOPRIGHT", -10, -12)
     c.line = c:CreateFontString(nil, "OVERLAY", "HousemateSmall"); c.line:SetPoint("TOPLEFT", 12, -38); c.line:SetJustifyH("LEFT")
@@ -308,11 +308,11 @@ local function card(row, i)
     c.sub = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.sub:SetPoint("LEFT", c.pill, "RIGHT", 8, 0)
     c.sub:SetPoint("RIGHT", c, "RIGHT", -10, 0); c.sub:SetJustifyH("LEFT"); c.sub:SetWordWrap(false)
     c:SetScript("OnEnter", function(s)
-        if not (s.g and RepView.selected == s.g) then s:SetBackdropBorderColor(T.hover[1], T.hover[2], T.hover[3], 1) end
+        if not (s.g and RepView.selected == s.g) then T.Ring(s, T.hover) end
     end)
     c:SetScript("OnLeave", function(s)
-        local col = (s.g and RepView.selected == s.g) and T.accentRGB or { 0.24, 0.27, 0.32 }
-        s:SetBackdropBorderColor(col[1], col[2], col[3], 1)
+        local col = (s.g and RepView.selected == s.g) and T.accentRGB or T.line
+        T.Ring(s, col)
     end)
     row.cards[i] = c
     return c
@@ -334,7 +334,7 @@ function RepView:InitRow(row, d)
             row.logo:SetTexture(logo); row.logo:SetSize(64, 32); row.logo:ClearAllPoints(); row.logo:SetPoint("BOTTOMLEFT", 0, 2); row.logo:Show(); x = 70
         else row.logo:Hide() end
         row.label:ClearAllPoints(); row.label:SetPoint("BOTTOMLEFT", x, 8)
-        row.label:SetText(d.text:upper()); row.label:SetTextColor(1, 1, 1); row.label:Show()
+        row.label:SetText(d.text:upper()); row.label:SetTextColor(T.RGB(T.text)); row.label:Show()
         row.count:ClearAllPoints(); row.count:SetPoint("BOTTOMRIGHT", -4, 9); row.count:SetText(d.count); row.count:Show()
         row.line:ClearAllPoints(); row.line:SetPoint("BOTTOMLEFT", 0, 2); row.line:SetPoint("BOTTOMRIGHT", 0, 2); row.line:Show()
         return
@@ -358,13 +358,13 @@ function RepView:InitRow(row, d)
             local nxt, p = nextStep(g, b.have, b.frac)
             local who = g.warband and "Warband" or (b.c.name or "")
             if nxt then
-                c.line:SetText(who .. " · " .. levelText(g, b.have) .. " » |cffffffff" .. levelText(g, nxt) .. "|r")
+                c.line:SetText(who .. " · " .. levelText(g, b.have) .. " » |cff" .. T.text .. levelText(g, nxt) .. "|r")
             else
                 c.line:SetText(who .. " · " .. levelText(g, b.have))
             end
             p = p or 1
             -- a bar only while there's a level left to reach
-            c.pct:SetText(nxt and (math.floor(p * 100 + 0.5) .. "%") or (s.owned < s.total and "Reached" or "")); c.pct:SetTextColor(T.RGB(T.ProgressColor(nxt and p or 1)))
+            c.pct:SetText(nxt and (math.floor(p * 100 + 0.5) .. "%") or (s.owned < s.total and "Reached" or "")); c.pct:SetTextColor(T.TextRGB(T.ProgressColor(nxt and p or 1)))
             c.bar:SetProgress(p); c.bar:SetShown(nxt ~= nil)
             g.nextLevel, g.left = nxt, leftText(g, b.c, b.have, nxt)
         else
@@ -377,8 +377,8 @@ function RepView:InitRow(row, d)
         c.sub:SetText(g.nextLevel and (nN .. " decor at " .. levelText(g, g.nextLevel) .. (g.left and (" · " .. g.left) or ""))
             or (b and s.owned < s.total and stillNeeds(g)) or "")
         local sel = RepView.selected == g
-        local col = sel and T.accentRGB or { 0.24, 0.27, 0.32 }
-        c:SetBackdropBorderColor(col[1], col[2], col[3], 1)
+        local col = sel and T.accentRGB or T.line
+        T.Ring(c, col)
         c:SetScript("OnClick", function() RepView.selected = g; self.previewEntry = nil; self:Refresh(self.query) end)
         c:Show()
     end
@@ -392,9 +392,9 @@ function RepView:Row(i)
     if not r then
         r = CreateFrame("Button", nil, self.side)
         r:SetHeight(28)
-        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(0.13, 0.15, 0.18, 1)
+        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); T.Solid(r.bg, "active")
         r.bar = r:CreateTexture(nil, "ARTWORK"); r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(2)
-        r.bar:SetColorTexture(T.accentRGB[1], T.accentRGB[2], T.accentRGB[3], 1)
+        T.Solid(r.bar, "activeLine")
         r.dot = r:CreateTexture(nil, "OVERLAY"); r.dot:SetSize(8, 8); r.dot:SetPoint("LEFT", 6, 0)
         r.label = r:CreateFontString(nil, "OVERLAY", "HousemateBody"); r.label:SetJustifyH("LEFT")
         r.count = r:CreateFontString(nil, "OVERLAY", "HousemateMuted"); r.count:SetPoint("RIGHT", -6, 0)
@@ -416,7 +416,7 @@ function RepView:BuildSide(counts, exps)
         r.line:SetShown(header == true)
         if on then r.bg:Show(); r.bar:Show() else r.bg:Hide(); r.bar:Hide() end
         r.label:ClearAllPoints()
-        if type(dot) == "string" and T.SetStatusIcon(r.dot, dot) then
+        if type(dot) == "string" and T.SetStatusIcon(r.dot, dot, not on) then
             r.dot:SetSize(15, 15); r.label:SetPoint("LEFT", 26, 0)
         elseif atlas and T.HasAtlas(atlas) then
             r.dot:SetAtlas(atlas); r.dot:SetVertexColor(1, 1, 1); r.dot:SetSize(15, 15); r.dot:Show(); r.label:SetPoint("LEFT", 26, 0)
@@ -424,6 +424,7 @@ function RepView:BuildSide(counts, exps)
             r.dot:SetColorTexture(dot[1], dot[2], dot[3], 1); r.dot:SetSize(8, 8); r.dot:Show(); r.label:SetPoint("LEFT", 20, 0)
         else r.dot:Hide(); r.label:SetPoint("LEFT", 6, 0) end
         r.label:SetPoint("RIGHT", -40, 0)
+        r.count:SetTextColor(T.RGB(on and T.activeText or T.muted))
         if header then
             r.label:SetFontObject("HousemateTag"); r.label:SetText(text:upper()); r.label:SetTextColor(T.RGB(T.label))
             if text == "Status" then r.count:SetText(""); r:SetScript("OnClick", nil); collapsedSide[text] = nil -- always open, like Catalog
@@ -434,7 +435,7 @@ function RepView:BuildSide(counts, exps)
             r.open = not collapsedSide[text]
             return r
         end
-        r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and "FFFFFF" or "D6D3CC"))
+        r.label:SetFontObject("HousemateBody"); r.label:SetText(text); r.label:SetTextColor(T.RGB(on and T.activeText or T.text))
         r.count:SetText(count and T.Number(count) or "")
         r:SetScript("OnClick", onClick)
         return r
@@ -494,11 +495,11 @@ function RepView:ShowFaction(g)
     local y = 0
     local function text(str, font, color, x, rightStr, rightColor)
         local fs = acquire(det, "text", function() local s = content:CreateFontString(nil, "OVERLAY", "HousemateBody"); s:SetJustifyH("LEFT"); s:SetWordWrap(true); return s end)
-        fs:SetFontObject(font or "HousemateBody"); fs:SetText(str or ""); fs:SetTextColor(T.RGB(color or T.text))
+        fs:SetFontObject(font or "HousemateBody"); fs:SetText(str or ""); fs:SetTextColor(T.TextRGB(color or T.text))
         fs:SetPoint("TOPLEFT", content, "TOPLEFT", x or 0, -y); fs:SetWidth(W - (x or 0) - (rightStr and 150 or 0))
         if rightStr then
             local r = acquire(det, "rtext", function() local s = content:CreateFontString(nil, "OVERLAY", "HousemateSmall"); s:SetJustifyH("RIGHT"); return s end)
-            r:SetText(rightStr); r:SetTextColor(T.RGB(rightColor or T.muted)); r:SetWidth(150)
+            r:SetText(rightStr); r:SetTextColor(T.TextRGB(rightColor or T.muted)); r:SetWidth(150)
             r:SetPoint("TOPRIGHT", content, "TOPLEFT", W, -y - 1)
         end
         y = y + fs:GetStringHeight() + 6
@@ -556,7 +557,7 @@ function RepView:ShowFaction(g)
                 bar:SetWidth(W - 98 - 150 - 8)
                 bar:SetProgress(p)
                 local r = acquire(det, "rtext", function() local s2 = content:CreateFontString(nil, "OVERLAY", "HousemateSmall"); s2:SetJustifyH("RIGHT"); return s2 end)
-                r:SetText(right); r:SetWidth(150); r:SetTextColor(T.RGB(p >= 1 and "good" or T.text))
+                r:SetText(right); r:SetWidth(150); r:SetTextColor(T.TextRGB(p >= 1 and "good" or T.text))
                 r:SetPoint("TOPRIGHT", content, "TOPLEFT", W, -(y0 + 1))
                 y = y0 + 24
             end
@@ -642,7 +643,7 @@ function RepView:ShowFaction(g)
         if not T.SetStatusIcon(b.mark, bk) then b.mark:Hide() end
         local sel = it.entry == self.previewEntry
         local col = sel and T.accentRGB or T.line
-        b:SetBackdropBorderColor(col[1], col[2], col[3], 1)
+        T.Ring(b, col)
         b:SetScript("OnClick", function() self.previewEntry = it.entry; self:ShowFaction(g) end)
         b:SetScript("OnDoubleClick", function() ns.Browser.Reveal(it.entry) end)
     end
