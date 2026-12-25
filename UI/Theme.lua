@@ -13,7 +13,7 @@ local look = lib:NewTheme()
 ns.theme = look
 local Mix = lib.Mix
 
--- Status colors, for text and icons on their own dark pill.
+-- Status colors, for text and icons.
 Theme.palettes = {
     default = { good = "6FDCA2", warn = "F0C46A", info = "8FC1F5", restrict = "F08A8A", other = "6CB8F0" },
     redgreen = { good = "8FDBDD", warn = "F4C584", info = "A9C5FA", restrict = "F2CEFF" },
@@ -21,12 +21,12 @@ Theme.palettes = {
     contrast = { good = "FFFFFF", warn = "FFFFFF", info = "FFFFFF", restrict = "FFFFFF" },
 }
 Theme.palette = Theme.palettes.default
-Theme.onPanel = {} -- the same colors, darkened when the player picks a light background
+Theme.onPanel = {} -- the same colors, moved until they can be read on the theme's own surfaces
 
 -- These tables keep their identity and only their numbers change, so a frame that
 -- was painted with one can be painted again after a change of theme.
 for _, name in ipairs({ "panel", "card", "tile", "raised", "line", "control", "hover", "accentRGB", "rich",
-    "active", "activeLine", "soft", "hoverFill", "track", "metal" }) do Theme[name] = {} end
+    "active", "activeLine", "soft", "hoverFill", "track", "metal", "well", "cardHover", "GOLD", "GOLD_FILL", "frame" }) do Theme[name] = {} end
 
 local function hexOf(c)
     return string.format("%02X%02X%02X", math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5))
@@ -35,6 +35,29 @@ local function put(name, c, alpha)
     local t = Theme[name]
     t[1], t[2], t[3], t[4] = c[1], c[2], c[3], alpha or 1
 end
+-- A color, moved toward black or white only as far as it takes to stand out on these backgrounds.
+local BLACK, WHITE = { 0, 0, 0 }, { 1, 1, 1 }
+local function fit(color, backs, need)
+    local function worst(c)
+        local low = 21
+        for _, b in ipairs(backs) do low = math.min(low, lib.Contrast(c, b)) end
+        return low
+    end
+    local best, bestC = color, worst(color)
+    for step = 0, 20 do
+        for _, to in ipairs({ BLACK, WHITE }) do
+            local c = Mix(color, to, step * 0.05)
+            local w = worst(c)
+            if w >= need + 0.05 then return c end -- a little more, for rounding
+            if w > bestC then best, bestC = c, w end
+        end
+    end
+    return best
+end
+local qualityHex = {} -- [quality] = its color code, readable on this theme
+local surfaces = {} -- everything a status color can sit on
+-- Section headings have a color of their own in each theme, apart from the text: soft gold, light gray, soft lavender.
+local HEADING = { default = "E8C77D", minimal = "C8C6D2", elegant = "D8BDF2" }
 local function readColors()
     local c = look.color
     put("panel", c.panel, look.look.opacity)                    -- details panels
@@ -44,7 +67,6 @@ local function readColors()
     put("line", Mix(c.panel, c.outline, 0.6))                   -- quiet borders
     put("control", c.outline)                                   -- border of a button
     put("hover", c.outlineHover)                                -- border under the mouse; the accent border means "selected"
-    put("accentRGB", c.accent)
     put("rich", c.rich)                                         -- main button fill
     put("active", c.active)                                     -- a selected row
     put("activeLine", c.activeLine)
@@ -52,15 +74,27 @@ local function readColors()
     put("hoverFill", c.controlHover)
     put("track", c.controlPressed)                              -- the empty part of a progress bar
     put("metal", c.metal, look.style.divider)                   -- dividers
-    Theme.text, Theme.muted = hexOf(c.panelText), hexOf(c.panelText2)
-    Theme.label = hexOf(c.heading)                              -- section labels
+    put("well", Mix(c.panel, c.window, 0.55))                   -- level boxes, status badges, tags
+    put("cardHover", Mix(c.panel, c.controlHover, 0.35))        -- a card under the mouse
+    surfaces = { Theme.card, Theme.well, Theme.cardHover }
+    put("accentRGB", fit(c.accent, surfaces, 3))                -- what you selected
+    -- highlights: the item you picked and the next level to unlock. GOLD_FILL sits behind GOLD_TEXT.
+    put("GOLD", fit({ 1, 0.77, 0.24 }, surfaces, 3))
+    put("frame", fit(c.metal, surfaces, 3))                     -- around the 3D preview: gold, gray or lavender, like the window
+    put("GOLD_FILL", Mix(c.panel, Theme.GOLD, 0.2))
+    Theme.GOLD_TEXT = hexOf(fit(lib.Hex("FFD978"), { Theme.GOLD_FILL }, 4.5))
+    Theme.text, Theme.muted = hexOf(fit(c.panelText, surfaces, 4.5)), hexOf(fit(c.panelText2, surfaces, 4.5))
+    -- section headings: side menu, zones, expansion banners, details, and LiseUI's own in Settings
+    c.heading = fit(lib.Hex(HEADING[look.look.style] or HEADING.default),
+        { c.window, Theme.card, Theme.well, Theme.cardHover }, 4.5)
+    Theme.label = hexOf(c.heading)
+    Theme.bannerLabel = hexOf(fit(c.heading, { Theme.card, Mix(Theme.card, Theme.accentRGB, 0.32) }, 4.5)) -- on the banner's glow
     Theme.accent, Theme.LINK = hexOf(c.link), hexOf(c.link)     -- progress and links
     Theme.buttonText, Theme.activeText = hexOf(c.controlText), hexOf(c.activeText)
     for kind, hex in pairs(Theme.palette) do
-        local color = lib.Hex(hex)
-        while lib.Contrast(color, c.panel) < 4.5 and color[1] + color[2] + color[3] > 0.3 do color = Mix(color, { 0, 0, 0 }, 0.08) end
-        Theme.onPanel[kind] = hexOf(color)
+        Theme.onPanel[kind] = hexOf(fit(lib.Hex(hex), surfaces, 4.5))
     end
+    qualityHex = {}
 end
 
 -- fn runs now and after every change of theme.
@@ -77,9 +111,11 @@ end
 font("HousemateLarge", 17, "text")
 font("HousemateBody", 14, "text")
 font("HousemateBold", 14, "text")
+font("HousemateZone", 16, "text")
 font("HousemateSmall", 12.5, "text")
 font("HousemateTag", 12, "text")
 font("HousemateLabel", 11.5, "muted")
+font("HousemateTiny", 10, "muted") -- only where a name would not fit otherwise
 font("HousemateMuted", 12, "muted")
 
 function Theme.RGB(hex)
@@ -87,8 +123,9 @@ function Theme.RGB(hex)
     return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
 end
 
--- The same for text on a panel instead of on a pill.
+-- The same, readable on the theme's own surfaces.
 function Theme.TextRGB(hex) return Theme.RGB(Theme.onPanel[hex] or hex) end
+function Theme.Readable(hex) return unpack(fit(lib.Hex(hex), surfaces, 4.5)) end -- for colors outside the status palette
 Theme.OnTheme(function()
     for f, role in pairs(fonts) do
         local r, g, b = Theme.RGB(Theme[role])
@@ -123,16 +160,12 @@ function Theme.SetIcon(tex, name, r, g, b)
     tex:SetColorTexture(r or 0.5, g or 0.5, b or 0.5, 1)
     return false
 end
--- Tag colours per source (text colour; the tag fill is a dark version of it).
+-- Tag colours per source, for the text; the tag itself is Theme.well.
 Theme.TAG = {
     vendor = "D9C08A", quest = "F2D45C", achievement = "E39A57", profession = "4FC7B5", drop = "E36A6A",
     treasure = "C9A15A", promotion = "F08CC8", shop = "6CB8F0", event = "B9AEF5", gameMode = "9FB4C8",
     activity = "9FB4C8", item = "9FB4C8",
 }
-function Theme.TagFill(hex)
-    local r, g, b = Theme.RGB(hex)
-    return { r * 0.22, g * 0.22, b * 0.22, 1 }, { r * 0.45, g * 0.45, b * 0.45, 1 }
-end
 
 -- Source icons: atlases found in Blizzard's own UI code, checked at runtime.
 Theme.SOURCE_ATLAS = {
@@ -148,11 +181,18 @@ Theme.SOURCE_ATLAS = {
 -- Profession icons: each profession's own spell icon from the game.
 local PROF_SPELL = { Alchemy = 2259, Blacksmithing = 2018, Cooking = 2550, Enchanting = 7411, Engineering = 4036,
     Inscription = 45357, Jewelcrafting = 25229, Leatherworking = 2108, Tailoring = 3908 }
+-- The same icons by file, from Blizzard's SkillLine table, for when the spell has no picture to give.
+local PROF_FILE = { Alchemy = 4620669, Blacksmithing = 4620670, Cooking = 4620671, Enchanting = 4620672, Engineering = 4620673, Inscription = 4620676, Jewelcrafting = 4620677, Leatherworking = 4620678, Tailoring = 4620681, ["Junkyard Tinkering"] = 2915722 }
 function Theme.ProfessionIcon(name)
     local id = PROF_SPELL[name]
-    if not id then return nil end
-    local ok, tex = pcall(function() return C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id) end)
-    return ok and tex or nil
+    local ok, tex = pcall(function() return id and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id) end)
+    return ok and tex or PROF_FILE[name]
+end
+-- "Midnight Tailoring (50)" with the profession's icon in front.
+function Theme.ProfessionText(str)
+    local tex
+    for name in pairs(PROF_FILE) do if str:find(name, 1, true) then tex = Theme.ProfessionIcon(name) end end
+    return (tex and ("|T" .. tex .. ":16:16:0:0:64:64:5:59:5:59|t ") or "") .. str
 end
 -- Put a source icon on a texture: an atlas, a profession spell icon, or hide it.
 function Theme.SetSourceIcon(tex, kind, profession)
@@ -169,10 +209,16 @@ function Theme.Solid(tex, name, alpha)
     Theme.OnTheme(function() local c = Theme[name]; tex:SetColorTexture(c[1], c[2], c[3], alpha or c[4]) end)
 end
 function Theme.TextColor(fs, name) Theme.OnTheme(function() fs:SetTextColor(Theme.RGB(Theme[name])) end) end
--- A decor name's color: the game's quality color, or plain text for common.
+-- A decor name's color: the game's quality color, lightened only as far as reading needs it (the blue and the purple
+-- are dark for our panels), or plain text for common.
 function Theme.QualityHex(quality)
     local q = quality and quality ~= 1 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
-    return q and q.hex or ("|cff" .. Theme.text)
+    local hex = q and q.hex and q.hex:match("^|c%x%x(%x%x%x%x%x%x)$")
+    if not hex then return q and q.hex or ("|cff" .. Theme.text) end
+    if not qualityHex[quality] then
+        qualityHex[quality] = "|cff" .. hexOf(fit(lib.Hex(hex), { Theme.card, Theme.well, Theme.cardHover, Theme.soft }, 4.5))
+    end
+    return qualityHex[quality]
 end
 -- A 1 px line in the theme's border color (all dividers).
 function Theme.Divider(parent, layer)
@@ -241,6 +287,10 @@ end
 -- so the rest of the code can recolour it.
 local MEDIA = "Interface\\AddOns\\" .. (select(1, ...) or "Housemate") .. "\\Media\\"
 Theme.MEDIA = MEDIA
+-- A section heading in the details: the same icon for the same kind of section in every tab, always with its words.
+local HEADING_ART = { levels = "sec_levels", selected = "sec_selected", progress = "tab_rep", vendor = "tab_vendors", directions = "sec_directions", zone = "sec_zone",
+    quest = "sec_quest", achievement = "sec_achievement", recipe = "sec_recipe", materials = "sec_materials", character = "sec_character", event = "clock_local" }
+function Theme.Heading(kind, words) return "|T" .. MEDIA .. HEADING_ART[kind] .. ":16:16|t " .. words end
 -- LiseUI's own shapes, so our frames have the same corners as its buttons.
 local function sliced(tex, art)
     if tex.art == art then return end
@@ -252,13 +302,18 @@ local function setRing(self, r, g, b, a) if self.hmRing then self.hmRing:SetVert
 local function paintFlat(frame)
     local f, r = frame.hmFillColor, frame.hmRingColor
     -- selected or under the mouse: a thicker edge, so it isn't color alone
-    sliced(frame.hmRing, (r == Theme.accentRGB or r == Theme.hover) and "RoundThick" or "RoundLine")
+    sliced(frame.hmRing, (r == Theme.accentRGB or r == Theme.hover and f ~= Theme.cardHover or r == Theme.GOLD) and "RoundThick" or "RoundLine")
     setFill(frame, f[1], f[2], f[3], f[4]); setRing(frame, r[1], r[2], r[3], r[4])
 end
 -- Give the border another color, such as the accent for "selected".
 function Theme.Ring(frame, color)
     frame.hmRingColor = color
     paintFlat(frame)
+end
+-- A card (Vendors, Reputation). selected: a thick accent edge. hover: a lighter card with a thin edge.
+function Theme.CardState(card, state)
+    card.hmFillColor = state == "hover" and Theme.cardHover or Theme.card
+    Theme.Ring(card, state == "selected" and Theme.accentRGB or state == "hover" and Theme.hover or Theme.line)
 end
 function Theme.Flat(frame, fill, border)
     local new = not frame.hmFill
@@ -275,6 +330,28 @@ function Theme.Flat(frame, fill, border)
     if new then Theme.OnTheme(function() paintFlat(frame) end) else paintFlat(frame) end
 end
 function Theme.Panel(frame) Theme.Flat(frame, Theme.panel, Theme.line) end
+
+-- A decor picture in the details of Vendors and Reputation. The gold frame is the one you picked; the icon in the
+-- corner is its status, so a checkmark is always "collected" and never "selected".
+function Theme.Thumb(parent, size)
+    local t = CreateFrame("Button", nil, parent)
+    t:SetSize(size, size)
+    Theme.Flat(t, Theme.tile, Theme.line)
+    t.tex = t:CreateTexture(nil, "ARTWORK"); t.tex:SetPoint("TOPLEFT", 3, -3); t.tex:SetPoint("BOTTOMRIGHT", -3, 3)
+    t.back = t:CreateTexture(nil, "ARTWORK", nil, 2); t.back:SetSize(16, 16); t.back:SetPoint("BOTTOMRIGHT", -2, 2)
+    Theme.Solid(t.back, "well", 0.9) -- keeps the icon readable on any picture
+    t.mark = t:CreateTexture(nil, "OVERLAY"); t.mark:SetSize(13, 13); t.mark:SetPoint("BOTTOMRIGHT", -3, 3)
+    function t:Edge(over) Theme.Ring(self, self.picked and Theme.GOLD or over and Theme.hover or Theme.line) end
+    function t:SetDecor(entry, status, picked, dim)
+        local info = entry.info
+        self.entry, self.picked = entry, picked
+        if info.iconTexture then self.tex:SetTexture(info.iconTexture) elseif info.iconAtlas then self.tex:SetAtlas(info.iconAtlas) end
+        self.tex:SetAlpha(dim and 0.45 or 1)
+        self.back:SetShown(Theme.SetStatusIcon(self.mark, status))
+        self:Edge()
+    end
+    return t
+end
 
 -- A LiseUI button. primary: the one main action of the view.
 function Theme.Button(parent, text, width, primary)
@@ -327,8 +404,81 @@ function Theme.CostName(c)
     return ""
 end
 
+-- The model number of an NPC, which the game needs to draw its face: from the addon's data, or asked from the game
+-- once and kept. nil when the game doesn't have it (yet).
+local faces, reader = {}, nil
+function Theme.VendorFace(id)
+    local dev = Housemate_DevDB and type(Housemate_DevDB.portraits) == "table" and Housemate_DevDB.portraits
+    local known = ns.VendorPortraits.display[id] or faces[id] or dev and dev[id]
+    if known or InCombatLockdown() then return known end
+    if not reader then
+        reader = CreateFrame("PlayerModel", nil, UIParent)
+        reader:SetSize(1, 1); reader:SetPoint("BOTTOMLEFT"); reader:Hide()
+    end
+    reader:SetDisplayInfo(0) -- or the last NPC's number stays when the game doesn't know this one
+    reader:SetCreature(id)
+    local display = reader:GetDisplayInfo()
+    if issecretvalue and issecretvalue(display) then return nil end
+    if not display or display == 0 then return nil end
+    faces[id] = display
+    if dev then dev[id] = display end
+    return display
+end
+
+-- A vendor's face in a gold ring. The game draws it from the vendor's model; without one yet, a money bag.
+function Theme.Portrait(parent, size)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetSize(size, size)
+    p.back = p:CreateTexture(nil, "BACKGROUND"); p.back:SetAllPoints(); p.back:SetTexture(MEDIA .. "portrait_back")
+    p.face = p:CreateTexture(nil, "ARTWORK")
+    p.mask = p:CreateMaskTexture(); p.mask:SetTexture(MEDIA .. "portrait_back", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    p.mask:SetPoint("TOPLEFT", 1, -1); p.mask:SetPoint("BOTTOMRIGHT", -1, 1); p.face:AddMaskTexture(p.mask)
+    p.ring = p:CreateTexture(nil, "OVERLAY"); p.ring:SetAllPoints(); p.ring:SetTexture(MEDIA .. "portrait_ring")
+    function p:SetVendor(name, zone, try)
+        local id = ns.VendorPortraits.npc[name or ""]
+        if type(id) == "table" then id = id[zone or ""] or select(2, next(id)) end
+        self.npc = id
+        local display = id and Theme.VendorFace(id)
+        -- the first time, the game may need a moment to look an NPC up
+        if id and not display and (try or 0) < 3 then
+            C_Timer.After(1, function() if self.npc == id and self:IsVisible() then self:SetVendor(name, zone, (try or 0) + 1) end end)
+        end
+        if display == self.display and self.display then return end -- already drawn
+        self.display = nil
+        self.face:ClearAllPoints()
+        local ok = display and SetPortraitTextureFromCreatureDisplayID and pcall(function()
+            self.face:SetTexCoord(0, 1, 0, 1); self.face:SetVertexColor(1, 1, 1)
+            SetPortraitTextureFromCreatureDisplayID(self.face, display)
+        end)
+        if ok then
+            self.display = display
+            self.face:SetPoint("TOPLEFT", 2, -2); self.face:SetPoint("BOTTOMRIGHT", -2, 2)
+        else
+            local edge = math.floor(size * 0.24)
+            Theme.SetArt(self.face, MEDIA .. "tab_vendors")
+            self.face:SetPoint("TOPLEFT", edge, -edge); self.face:SetPoint("BOTTOMRIGHT", -edge, edge)
+        end
+    end
+    return p
+end
+
 -- The banner above each expansion's cards (Vendors, Reputation): logo, name, count, and its decor (a Tally).
 Theme.EXP_BANNER_H = 44
+-- A zone in a list, one step below the expansion banner: its name over a quiet line, with room above it.
+Theme.ZONE_H = 46
+function Theme.ZoneHeader(row, name)
+    local z = row.zone
+    if not z then
+        z = CreateFrame("Frame", nil, row); z:SetAllPoints()
+        z.name = z:CreateFontString(nil, "OVERLAY", "HousemateZone"); z.name:SetPoint("BOTTOMLEFT", 2, 15); z.name:SetPoint("RIGHT", -2, 0)
+        z.name:SetJustifyH("LEFT"); z.name:SetWordWrap(false); Theme.TextColor(z.name, "label") -- the side menu headers' color
+        z.line = Theme.Divider(z); z.line:SetPoint("BOTTOMLEFT", 0, 9); z.line:SetPoint("BOTTOMRIGHT", 0, 9)
+        row.zone = z
+    end
+    z.name:SetText(Theme.Heading("zone", name))
+    z:Show()
+end
+
 function Theme.ExpBanner(row, name, count, decor)
     local b = row.banner
     if not b then
@@ -354,10 +504,17 @@ function Theme.ExpBanner(row, name, count, decor)
     if logo then b.logo:SetTexture(logo); b.logo:SetSize(76, 38)
     else b.logo:SetTexture(Theme.ExpArt(name) or Theme.EXP_ALL); b.logo:SetSize(28, 28) end
     b.name:ClearAllPoints(); b.name:SetPoint("LEFT", b.logo, "RIGHT", 12, 0); b.name:SetPoint("RIGHT", b.count, "LEFT", -10, 0)
-    b.name:SetText(name:upper()); b.name:SetTextColor(Theme.TextRGB(Theme.label))
+    b.name:SetText(name:upper()); b.name:SetTextColor(Theme.TextRGB(Theme.bannerLabel))
     b.decor:SetText(Theme.CountText(decor.owned, decor.total) .. " decor")
     b.decor:SetTextColor(Theme.TextRGB(Theme.CountColor(decor.owned, decor.total)))
     b.count:SetText(count .. "  ·  "); b.count:SetTextColor(Theme.TextRGB(Theme.text))
+    -- a narrow window: the name comes before the count
+    local room = (b:GetWidth() or 0) - 14 - b.decor:GetStringWidth() - 10 - 12 - 10 - b.logo:GetWidth()
+    b.name:SetFont(STANDARD_TEXT_FONT, 18, "")
+    if room > 0 and b.name:GetUnboundedStringWidth() > room - b.count:GetStringWidth() then
+        b.count:SetText("  ")
+        if b.name:GetUnboundedStringWidth() > room - 8 then b.name:SetFont(STANDARD_TEXT_FONT, 13, "") end
+    end
     b:Show()
 end
 
@@ -411,18 +568,13 @@ Theme.STATUS = {
     cantYet = { label = "Can't Get Yet", color = "restrict", atlas = "activities-icon-lock" },
     others = { label = "Others", color = "other" },
 }
-Theme.STATUS_FILL = { good = { 0.09, 0.21, 0.15 }, warn = { 0.23, 0.18, 0.09 }, restrict = { 0.23, 0.11, 0.11 }, other = { 0.086, 0.165, 0.239 }, neutral = { 0.13, 0.15, 0.18 } }
 
--- Color for a 0..1 progress: the accent while it fills, green when done. Red and
--- yellow stay for status words ("Can't Get Yet", "Close") and collection counts (CountColor).
-function Theme.ProgressColor(p)
-    return p and p >= 1 and "good" or Theme.accent
-end
-
--- How far a collection is: green when complete, yellow from half, red below. Always next to the numbers.
+-- One rule for every count, bar and percent: green when complete, yellow from half, red
+-- below. Always next to the numbers.
 function Theme.CountColor(ownedN, total)
     return ownedN >= total and "good" or ownedN * 2 >= total and "warn" or "restrict"
 end
+function Theme.ProgressColor(p) return Theme.CountColor(p or 0, 1) end -- a 0..1 progress
 function Theme.CountText(ownedN, total, sep) return Theme.Number(ownedN) .. (sep or " / ") .. Theme.Number(total) end -- "/" in the narrow side menu
 -- Adds one decor to a tally { owned, total }; the same decor counts once, however many sell it.
 function Theme.Tally(tally, entry)
@@ -444,19 +596,19 @@ function Theme.Pill(parent)
 end
 function Theme.SetPill(p, statusKey, count, maxW, override)
     local s = Theme.STATUS[statusKey] or { label = override or "", color = "neutral" }
-    local col = Theme.STATUS_FILL[s.color] or Theme.STATUS_FILL.neutral
-    Theme.Flat(p, { col[1], col[2], col[3], 1 }, { col[1] + 0.08, col[2] + 0.08, col[3] + 0.08, 1 }, 4)
+    Theme.Flat(p, Theme.well, Theme.line)
+    local ink = s.color == "neutral" and Theme.text or s.color
     local label = override or s.label
-    if count then label = label .. " · " .. Theme.Number(count) end
+    if count then label = (label ~= "" and label .. " · " or "") .. Theme.Number(count) end
     p.text:SetText(label)
-    p.text:SetTextColor(Theme.RGB(s.color == "neutral" and "C9CED6" or s.color))
+    p.text:SetTextColor(Theme.TextRGB(ink))
     local iw
     if Theme.STATUS_ICON and Theme.STATUS_ICON[statusKey] then
         Theme.SetStatusIcon(p.icon, statusKey); p.dot:Hide(); iw = 17
     elseif s.atlas and Theme.HasAtlas(s.atlas) then
         p.icon:SetAtlas(s.atlas); p.icon:Show(); p.dot:Hide(); iw = 17
     else
-        p.icon:Hide(); p.dot:SetVertexColor(Theme.RGB(s.color == "neutral" and "C9CED6" or s.color)); p.dot:Show(); iw = 14
+        p.icon:Hide(); p.dot:SetVertexColor(Theme.TextRGB(ink)); p.dot:Show(); iw = 14
     end
     p.text:ClearAllPoints(); p.text:SetPoint("LEFT", 6 + iw, 0)
     p.text:SetWidth(0)
@@ -464,6 +616,29 @@ function Theme.SetPill(p, statusKey, count, maxW, override)
     if maxW and w > maxW then w = maxW; p.text:SetWidth(maxW - 14 - iw); p.text:SetWordWrap(false) end
     p:SetWidth(w)
     p:Show()
+end
+
+-- A card's other statuses, after c.pill. n: how many decor per status, room: the width for all
+-- pills. Where the words don't fit, the icon and the number stay. Returns the last pill.
+function Theme.MorePills(c, first, n, room)
+    c.more = c.more or {}
+    for _, p in ipairs(c.more) do p:Hide() end
+    local keys = {}
+    for _, k in ipairs(Theme.STATUS_ORDER) do if k ~= first and (n[k] or 0) > 0 then keys[#keys + 1] = k end end
+    local last = c.pill
+    for pass = 1, 2 do -- with words, else short
+        local used = c.pill:GetWidth()
+        last = c.pill
+        for i, k in ipairs(keys) do
+            local p = c.more[i]
+            if not p then p = Theme.Pill(c); c.more[i] = p end
+            Theme.SetPill(p, k, n[k], nil, pass == 2 and "" or nil)
+            p:ClearAllPoints(); p:SetPoint("LEFT", last, "RIGHT", 6, 0)
+            used, last = used + 6 + p:GetWidth(), p
+        end
+        if used <= room then break end
+    end
+    return last
 end
 
 -- A small rounded progress bar.
@@ -486,11 +661,12 @@ Theme.STATUS_ICON = {
     cantYet = MEDIA .. "st_cantyet", others = MEDIA .. "st_others",
 }
 -- plain: the icon sits on the window itself, not on a dark pill or a selected row.
-function Theme.SetStatusIcon(tex, key, plain)
+-- onActive: the icon is on a selected row.
+function Theme.SetStatusIcon(tex, key, onActive)
     local path, s = Theme.STATUS_ICON[key], Theme.STATUS[key]
     if not (path and s) then tex:Hide(); return false end
     tex:SetTexture(path); tex:SetTexCoord(0, 1, 0, 1)
-    tex:SetVertexColor((plain and Theme.TextRGB or Theme.RGB)(s.color)); tex:Show()
+    tex:SetVertexColor((onActive and Theme.RGB or Theme.TextRGB)(s.color)); tex:Show()
     return true
 end
 
@@ -499,7 +675,7 @@ end
 function Theme.LaterMark(parent)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(24, 24)
-    Theme.Flat(b, { 0.07, 0.08, 0.09, 1 }, Theme.line)
+    Theme.Flat(b, Theme.well, Theme.line)
     b.tex = b:CreateTexture(nil, "OVERLAY"); b.tex:SetSize(16, 16); b.tex:SetPoint("CENTER")
     function b:Paint()
         if self.picking then
@@ -507,8 +683,7 @@ function Theme.LaterMark(parent)
         else
             self.tex:SetTexture(Theme.MEDIA .. (self.on and "later_on" or "later_off")); self.tex:Show()
         end
-        local c = self.on and Theme.accentRGB or { 0.93, 0.9, 0.95 }
-        self.tex:SetVertexColor(c[1], c[2], c[3])
+        self.tex:SetVertexColor(Theme.RGB(self.on and Theme.accent or Theme.text))
         self:SetAlpha((self.on or self.over or self.picking) and 1 or 0.45)
     end
     function b:Set(on, picking) self.on, self.picking = on and true or false, picking and true or false; self:Paint() end
@@ -551,10 +726,11 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
         local c = chip(i)
         local icon, iw = c.mark, 0
         icon:SetSize(14, 14); icon:SetTexCoord(0, 1, 0, 1); icon:SetVertexColor(1, 1, 1)
+        if p.icon then p.atlas, p.tex, p.art = p.icon.atlas, p.icon.tex, p.icon.art end
         if p.st and Theme.SetStatusIcon(icon, p.st) then iw = 19
         elseif (p.src or p.prof) and Theme.SetSourceIcon(icon, p.src, p.prof) then iw = 19
-        elseif p.atlas and Theme.HasAtlas(p.atlas) then icon:SetAtlas(p.atlas); icon:Show(); iw = 19
-        elseif p.art then icon:SetTexture(p.art); icon:SetSize(16, 16); icon:Show(); iw = 20
+        elseif p.atlas and Theme.HasAtlas(p.atlas) then icon:SetAtlas(p.atlas); icon:SetSize(p.icon and 16 or 14, p.icon and 16 or 14); icon:Show(); iw = p.icon and 20 or 19
+        elseif p.art then Theme.SetArt(icon, p.art); icon:SetSize(16, 16); icon:Show(); iw = 20
         elseif p.tex then icon:SetTexture(p.tex); icon:SetTexCoord(0.07, 0.93, 0.07, 0.93); icon:Show(); iw = 19
         elseif p.color then icon:SetColorTexture(Theme.RGB(p.color)); icon:SetSize(8, 8); icon:Show(); iw = 13
         else icon:Hide() end
@@ -578,7 +754,7 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
 end
 
 -- The filters on the left, the same in every tab: section titles you can fold,
--- rows with an icon and a count, and collection bars. Begin, add, Finish; the
+-- and rows with an icon and a count. Begin, add, Finish; the
 -- frames are used again on the next redraw.
 local Sidebar = {}
 function Theme.Sidebar(content)
@@ -630,7 +806,7 @@ function Sidebar:Header(text, folded, fold)
 end
 -- o: text, count (or fold: "+" or "–", or owned and total), on, indent, onClick, sub (a second, quiet line),
 -- dim (you have none), tip / tipBody, and one icon: st (a status), atlas, tex (an
--- icon file), art (our own picture), rgb (a colored dot), or src / prof (a source or profession).
+-- icon file), art (our own picture), icon (from TagIcon or EventIcon), or src / prof (a source or profession).
 function Sidebar:Row(o)
     self.nRow = self.nRow + 1
     local r = self.rows[self.nRow]
@@ -651,20 +827,16 @@ function Sidebar:Row(o)
             if self.dim and not self.active then self.label:SetTextColor(Theme.RGB(Theme.muted)) end
             self.sub:SetTextColor(Theme.RGB(self.active and Theme.activeText or Theme.muted))
         end
-        r.prog = CreateFrame("StatusBar", nil, r); r.prog:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); r.prog:SetMinMaxValues(0, 1)
-        r.prog:SetHeight(3); r.prog:SetPoint("BOTTOMLEFT", 9, 3); r.prog:SetPoint("BOTTOMRIGHT", -8, 3)
-        Theme.OnTheme(function() r.prog:SetStatusBarColor(unpack(Theme.accentRGB)) end)
-        local pbg = r.prog:CreateTexture(nil, "BACKGROUND"); pbg:SetAllPoints(); Theme.Solid(pbg, "track")
         self.rows[self.nRow] = r
     end
     local x, y, mark, w = 9 + (o.indent or 0), o.sub and 7 or 0, r.mark, 0
     mark:SetTexCoord(0, 1, 0, 1); mark:SetVertexColor(1, 1, 1)
-    if o.st and Theme.SetStatusIcon(mark, o.st, not o.on) then w = 15
+    if o.icon then o.atlas, o.tex, o.art = o.icon.atlas, o.icon.tex, o.icon.art end
+    if o.st and Theme.SetStatusIcon(mark, o.st, o.on) then w = 15
     elseif (o.src or o.prof) and Theme.SetSourceIcon(mark, o.src, o.prof) then w = 16
-    elseif o.atlas and Theme.HasAtlas(o.atlas) then mark:SetAtlas(o.atlas); w = 15
-    elseif o.art then mark:SetTexture(o.art); w = o.art == Theme.BOTH and 15 or 18
-    elseif o.tex then mark:SetTexture(o.tex); mark:SetTexCoord(0.07, 0.93, 0.07, 0.93); w = 18
-    elseif o.rgb then mark:SetColorTexture(o.rgb[1], o.rgb[2], o.rgb[3], 1); w = 8 end
+    elseif o.atlas and Theme.HasAtlas(o.atlas) then mark:SetAtlas(o.atlas); w = o.icon and 18 or 15
+    elseif o.art then Theme.SetArt(mark, o.art); w = o.art == Theme.BOTH and 15 or 18
+    elseif o.tex then mark:SetTexture(o.tex); mark:SetTexCoord(0.07, 0.93, 0.07, 0.93); w = 18 end
     mark:SetShown(w > 0)
     if w > 0 then mark:SetSize(w, w); mark:ClearAllPoints(); mark:SetPoint("LEFT", x, y); x = x + w + 6 end
     mark:SetAlpha(o.dim and 0.5 or 1)
@@ -674,19 +846,12 @@ function Sidebar:Row(o)
     r:SetCount(o.fold or o.total and Theme.CountText(o.owned, o.total, "/") or o.count and Theme.Number(o.count) or "")
     r:SetTooltip(o.tip, o.tipBody)
     r.sub:SetText(o.sub or ""); r.sub:SetPoint("BOTTOMLEFT", x, 5)
-    r.prog:Hide()
     r:SetScript("OnClick", o.onClick)
     r:SetActive(o.on) -- also paints
-    return self:Place(r, o.sub and 42 or 27)
-end
--- A collection bar under a row that was just added: owned / total.
-function Sidebar:Progress(r, ownedN, total)
-    if not total or total == 0 then return end
-    r:SetHeight(33); self.y = self.y + 6
-    r.stop = Theme.CountColor(ownedN or 0, total)
-    r:SetCount(Theme.CountText(ownedN or 0, total, "/")); r:Paint()
-    r.prog:SetValue((ownedN or 0) / total)
-    r.prog:Show()
+    -- a long name goes on two lines instead of ending in "..."
+    local wrap = not o.sub and r.label:GetUnboundedStringWidth() > self.content:GetWidth() - x - r.count:GetStringWidth() - 14
+    r.label:SetWordWrap(wrap)
+    return self:Place(r, o.sub and 42 or wrap and 40 or 27)
 end
 
 -- Expansions: Blizzard's order (expansion level), a color each, and the
@@ -696,7 +861,7 @@ Theme.EXP = {
     ["Cataclysm"] = { 3, "F0703C" }, ["Mists of Pandaria"] = { 4, "2FC4A8" }, ["Warlords of Draenor"] = { 5, "B8884E" },
     ["Legion"] = { 6, "B7F04A" }, ["Battle for Azeroth"] = { 7, "3D7FD6" }, ["Shadowlands"] = { 8, "C7CCD6" },
     ["Dragonflight"] = { 9, "E25A4A" }, ["The War Within"] = { 10, "D89A3A" }, ["Midnight"] = { 11, "A88BFF" },
-    ["World events"] = { 98, "F08CC8" }, ["Other"] = { 99, "8B93A0" },
+    ["World Events"] = { 98, "F08CC8" }, ["Other"] = { 99, "8B93A0" },
 }
 local function expKey(name)
     if not name then return nil end
@@ -708,18 +873,56 @@ local function expKey(name)
 end
 Theme.ExpKey = expKey
 function Theme.ExpColor(name) local k = expKey(name); return k and Theme.EXP[k][2] or "8B93A0" end
--- Housemate's own emblem per expansion (Media/exp_*.tga): the game has no matching set.
-local EXP_ART = { ["Classic"] = "classic", ["Burning Crusade"] = "bc", ["Wrath of the Lich King"] = "wrath", ["Cataclysm"] = "cata",
-    ["Mists of Pandaria"] = "mop", ["Warlords of Draenor"] = "wod", ["Legion"] = "legion", ["Battle for Azeroth"] = "bfa",
-    ["Shadowlands"] = "sl", ["Dragonflight"] = "df", ["The War Within"] = "tww", ["Midnight"] = "midnight" }
+-- Rows and chips are reused: show our picture whole, whatever crop the icon before it left behind.
+function Theme.SetArt(tex, path)
+    tex:SetTexture(nil); tex:SetTexture(path)
+    tex:SetTexCoord(0, 1, 0, 1); tex:SetVertexColor(1, 1, 1)
+end
 Theme.EXP_ALL = Theme.MEDIA .. "exp_all"
 -- Neutral, or for both factions: half Alliance blue, half Horde red.
 Theme.BOTH = Theme.MEDIA .. "side_both"
+function Theme.ExpOrder(name) local k = expKey(name); return k and Theme.EXP[k][1] or 99 end
+-- Housemate's own icon per expansion (Media/exp_*.tga) for lists and chips, where the official logos are too small to read.
+local EXP_ART = { ["Classic"] = "classic", ["Burning Crusade"] = "bc", ["Wrath of the Lich King"] = "wrath", ["Cataclysm"] = "cata",
+    ["Mists of Pandaria"] = "mop", ["Warlords of Draenor"] = "wod", ["Legion"] = "legion", ["Battle for Azeroth"] = "bfa",
+    ["Shadowlands"] = "sl", ["Dragonflight"] = "df", ["The War Within"] = "tww", ["Midnight"] = "midnight", ["World Events"] = "events" }
 function Theme.ExpArt(name)
     local k = expKey(name)
     return k and EXP_ART[k] and (Theme.MEDIA .. "exp_" .. EXP_ART[k]) or nil
 end
-function Theme.ExpOrder(name) local k = expKey(name); return k and Theme.EXP[k][1] or 99 end
+-- An icon per filter option, by Blizzard's tag ID (DataTagInfo): the game's own icons, race
+-- pictures for the cultures, and our own boxes for the sizes.
+local function race(name) return { atlas = "raceicon128-" .. name } end
+local TAG_ICON = {
+    -- Size
+    [65] = { art = Theme.MEDIA .. "size_tiny" }, [66] = { art = Theme.MEDIA .. "size_small" }, [67] = { art = Theme.MEDIA .. "size_medium" },
+    [68] = { art = Theme.MEDIA .. "size_large" }, [69] = { art = Theme.MEDIA .. "size_huge" },
+    -- Theme: Rugged, Folk, Opulent, Holiday/Event
+    [70] = { tex = 135436 }, [71] = { tex = 132889 }, [72] = { tex = 1670849 }, [73] = { tex = 237358 },
+    -- Culture
+    [74] = race("dwarf-male"), [79] = race("human-male"), [83] = race("nightelf-female"), [88] = race("tauren-male"), [89] = race("draenei-male"),
+    [90] = race("orc-male"), [91] = race("goblin-male"), [92] = race("vulpera-male"), [93] = race("troll-male"), [96] = race("undead-male"),
+    [97] = race("gnome-male"), [98] = race("pandaren-male"), [484] = race("dracthyr-male"),
+    [452] = { atlas = "raceicon128-haranir-male", tex = 7431081 },
+    -- Style: Bold, Casual, Cozy, Cute, Elegant, Fae, Fel, Lavish, Light, Mechanical, Nature, Pirate
+    [141] = { tex = 132333 }, [142] = { tex = 132790 }, [143] = { tex = 135805 }, [144] = { tex = 254857 }, [145] = { tex = 133343 }, [146] = { tex = 3257750 },
+    [147] = { tex = 135794 }, [148] = { tex = 133785 }, [149] = { tex = 135920 }, [150] = { tex = 134063 }, [151] = { tex = 614747 }, [152] = { tex = 2055035 },
+    -- Romantic, Simple, Spooky, Void, Vrykul, Whimsical, Alliance, Horde, Spring, Summer, Autumn, Winter, Magical
+    [153] = { tex = 135453 }, [154] = { tex = 133748 }, [155] = { tex = 236548 }, [156] = { tex = 1386548 }, [157] = { tex = 516667 }, [158] = { tex = 647628 },
+    [159] = { atlas = Theme.ATLAS.Alliance }, [160] = { atlas = Theme.ATLAS.Horde }, [161] = { tex = 133939 }, [162] = { tex = 134909 },
+    [163] = { tex = 3636843 }, [164] = { tex = 132387 }, [458] = { tex = 135464 },
+}
+function Theme.TagIcon(tagID) return TAG_ICON[tagID] end
+-- An icon per event; Timewalking has the icon of its expansion.
+local EVENT_ICON = { ["Brewfest"] = 133201, ["Children's Week"] = 134505, ["Darkmoon Faire"] = 134481, ["Day of the Dead"] = 6331634,
+    ["Feast of Winter Veil"] = 133202, ["Hallow's End"] = 134015, ["Love is in the Air"] = 236709, ["Lunar Festival"] = 236704,
+    ["Midsummer Fire Festival"] = 135265, ["Noblegarden"] = 236570, ["Pilgrim's Bounty"] = 236708, ["Pirates' Day"] = 2055035 }
+local TIMEWALKING = { Outland = "Burning Crusade", Northrend = "Wrath of the Lich King", Pandaria = "Mists of Pandaria", Draenor = "Warlords of Draenor" }
+function Theme.EventIcon(label)
+    if EVENT_ICON[label] then return { tex = EVENT_ICON[label] } end
+    local tw = label:match("^(.-) Timewalking")
+    return { art = tw and Theme.ExpArt(TIMEWALKING[tw] or tw) or (Theme.MEDIA .. "exp_events") }
+end
 function Theme.ExpLogo(name)
     local k = expKey(name)
     local lvl = k and Theme.EXP[k][1]

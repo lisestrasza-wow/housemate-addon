@@ -17,6 +17,7 @@ Browser.useModels = true
 local frame, search, panel, scrollBox, scrollBar, side, sideContent, charDrop, sortDrop
 local gridArea, countText, filterBar
 local sortBy, status, query = "canGet", nil, ""
+local sortBefore -- your sort, while a search shows the best matches first
 -- Catalog and Saved for Later are the same view. Each keeps its own filters and picked item.
 local views = { Catalog = {}, Later = { filters = {} } }
 local viewKey = "Catalog"
@@ -107,6 +108,7 @@ local function facts(entry)
         for k in pairs(f.kinds) do list[#list + 1] = T.KIND[k] or k end
         table.sort(list)
         f.kindText = table.concat(list, " · ")
+        if f.kinds.event then f.kinds.event, f.event = nil, true end -- one mark for events, so the count matches the filter
         local p = next(f.profs)
         if p then f.kindText = p end
         for _, k in ipairs({ "vendor", "quest", "achievement", "profession", "drop", "treasure", "promotion", "shop" }) do
@@ -304,31 +306,7 @@ end
 ---------------------------------------------------------------------------
 -- Tiles
 ---------------------------------------------------------------------------
-local PILL = { good = { 0.09, 0.21, 0.15 }, warn = { 0.23, 0.18, 0.09 }, restrict = { 0.23, 0.11, 0.11 }, neutral = { 0.13, 0.15, 0.18 }, other = { 0.086, 0.165, 0.239 } }
-
 local TILE_BORDER = T.line
-
--- A tag: rounded, coloured, optional icon. kind = status kind or a source kind.
-local function makeTag(parent)
-    local t = CreateFrame("Frame", nil, parent)
-    t:SetHeight(22)
-    t.icon = t:CreateTexture(nil, "OVERLAY"); t.icon:SetSize(14, 14); t.icon:SetPoint("LEFT", 6, 0)
-    t.text = t:CreateFontString(nil, "OVERLAY", "HousemateTag")
-    return t
-end
-local function setTag(t, text, colorHex, fill, border, setIconFn, maxW)
-    T.Flat(t, fill, border, 4)
-    t.text:SetText(text)
-    t.text:SetTextColor(T.RGB(colorHex))
-    local iw = 0
-    if setIconFn and setIconFn(t.icon) then iw = 17 else t.icon:Hide() end
-    t.text:ClearAllPoints(); t.text:SetPoint("LEFT", 7 + iw, 0)
-    t:SetWidth(math.min(t.text:GetStringWidth() + 15 + iw, maxW or 999))
-    t:Show()
-end
-Browser.MakeTag, Browser.SetTag = makeTag, setTag
-
-local STATUS_FILL = { good = { 0.09, 0.21, 0.15 }, warn = { 0.23, 0.18, 0.09 }, restrict = { 0.23, 0.11, 0.11 }, neutral = { 0.13, 0.15, 0.18 } }
 
 -- The item itself: the real 3D model (sharp at any size), the icon as fallback.
 local function showModel(tile, info)
@@ -367,7 +345,7 @@ local function setupTile(tile)
     tile.icon:SetPoint("CENTER", 0, 14)
     -- status (bottom-right): the same icon as the Status list on the left (word in the tooltip)
     tile.status = CreateFrame("Frame", nil, tile); tile.status:SetSize(24, 24); tile.status:SetPoint("BOTTOMRIGHT", -8, 8)
-    T.Flat(tile.status, { 0.07, 0.08, 0.09, 1 }, T.line, 4)
+    T.Flat(tile.status, T.well, T.line)
     tile.status.icon = tile.status:CreateTexture(nil, "OVERLAY"); tile.status.icon:SetSize(16, 16); tile.status.icon:SetPoint("CENTER")
     tile.bar = T.Bar(tile, 4)
     tile.bar:SetPoint("RIGHT", tile.status, "LEFT", -6, 0)
@@ -464,9 +442,7 @@ local function fillTile(tile, entry)
     for _, k in ipairs(f.order) do
         if shown < maxIcons then
             local b = tile.srcIcons[shown + 1]
-            local hex = T.TAG[k] or "B3B9C3"
-            local fill, border = T.TagFill(hex)
-            T.Flat(b, fill, border, 4)
+            T.Flat(b, T.well, T.line)
             if T.SetSourceIcon(b.tex, k, k == "profession" and f.mainProf or nil) then
                 b.tip = f.tipFor[k] or T.KIND[k] or k
                 b:Show(); shown = shown + 1
@@ -590,17 +566,17 @@ local function computeStatic()
     end
 end
 
--- "You have 1,240", and who has it when that's more than one character.
+-- "Balance: 1,240", and who has it when that's more than one character.
 local function heldText(kind, id)
     local total, who = ns.App.Held(kind, id)
     if not total then return nil end
-    local show = kind == "money" and T.Gold or T.Number
+    local function show(v) return T.Number(kind == "money" and math.floor(v / 10000) or v) end -- the row already has the icon
     local lines = {}
     for i, w in ipairs(who or {}) do
         if i > 10 then lines[i] = "and " .. (#who - 10) .. " more"; break end
         lines[i] = w.name .. ": " .. show(w.value)
     end
-    return "You have " .. show(total), total == 0, lines[1] and table.concat(lines, "\n") or nil
+    return "Balance: " .. show(total), total == 0, lines[1] and table.concat(lines, "\n") or nil
 end
 
 local function buildCurrency()
@@ -670,8 +646,14 @@ local function buildSide(counts)
             sidebar:Row({ text = s[2] .. (prof and (collapsed.profession and "  +" or "  –") or ""), count = n, on = isOn("source", s[1]),
                 atlas = own, src = not prof and s[1] or nil, prof = prof and not own and "Blacksmithing" or nil,
                 onClick = function()
-                    if prof and collapsed.profession then collapsed.profession = false end
-                    toggle("source", s[1])
+                    if not prof then return toggle("source", s[1]) end
+                    -- Profession: the first click filters and opens its list, the next one undoes both
+                    local open = collapsed.profession
+                    collapsed.profession = not open
+                    Browser.filters.source = Browser.filters.source or {}
+                    Browser.filters.source.profession = open or nil
+                    if not open then Browser.filters.prof = {} end
+                    Browser.Refresh()
                 end })
             if s[1] == "profession" and not collapsed.profession then
                 local profs = {}
@@ -699,10 +681,9 @@ local function buildSide(counts)
         end
         for _, t in ipairs(tags) do
             local have, total = staticCounts.ownedTags[t.tagID] or 0, staticCounts.tags[t.tagID]
-            local r = sidebar:Row({ text = t.tagName or "", on = isOn(g.groupName, t.tagID), onClick = function() toggle(g.groupName, t.tagID) end,
+            sidebar:Row({ text = t.tagName or "", icon = T.TagIcon(t.tagID), on = isOn(g.groupName, t.tagID), onClick = function() toggle(g.groupName, t.tagID) end,
                 art = exp and T.ExpArt(t.tagName) or nil, owned = have, total = total,
-                tip = exp and t.tagName or nil, tipBody = exp and T.Number(have) .. " of " .. T.Number(total) .. " decor collected" or nil })
-            if not exp then sidebar:Progress(r, have, total) end
+                tip = t.tagName, tipBody = T.Number(have) .. " of " .. T.Number(total) .. " decor collected" })
         end
     end
     local order = { "Expansion", "Size", "Theme", "Style", "Culture" }
@@ -713,8 +694,9 @@ local function buildSide(counts)
             if not collapsed.Size then
                 for _, s in ipairs({ 65, 66, 67, 68, 69 }) do
                     if staticCounts.size[s] then
-                        local r = sidebar:Row({ text = T.SIZE[s], on = isOn("size", s), onClick = function() toggle("size", s) end })
-                        sidebar:Progress(r, staticCounts.ownedSize[s], staticCounts.size[s])
+                        local have, total = staticCounts.ownedSize[s] or 0, staticCounts.size[s]
+                        sidebar:Row({ text = T.SIZE[s], icon = T.TagIcon(s), owned = have, total = total, on = isOn("size", s), onClick = function() toggle("size", s) end,
+                            tip = T.SIZE[s], tipBody = T.Number(have) .. " of " .. T.Number(total) .. " decor collected" })
                     end
                 end
             end
@@ -774,12 +756,12 @@ function Browser.BuildFilterChips()
         if isOn("side", s[1]) then picks[#picks + 1] = { text = s[2], atlas = T.ATLAS[s[1]], art = s[1] == "both" and T.BOTH or nil, off = function() Browser.filters.side[s[1]] = nil end } end
     end
     for p in pairs(Browser.filters.prof or {}) do picks[#picks + 1] = { text = p, prof = p, off = function() Browser.filters.prof[p] = nil end } end
-    for s in pairs(Browser.filters.size or {}) do picks[#picks + 1] = { text = T.SIZE and T.SIZE[s] or tostring(s), off = function() Browser.filters.size[s] = nil end } end
+    for s in pairs(Browser.filters.size or {}) do picks[#picks + 1] = { text = T.SIZE and T.SIZE[s] or tostring(s), icon = T.TagIcon(s), off = function() Browser.filters.size[s] = nil end } end
     for _, g in ipairs(tagGroups) do
         for id in pairs(Browser.filters[g.groupName] or {}) do
             local name
             for _, t in pairs(g.tags or {}) do if t.tagID == id then name = t.tagName end end
-            picks[#picks + 1] = { text = name or "", art = g.groupName == "Expansion" and T.ExpArt(name) or nil, off = function() Browser.filters[g.groupName][id] = nil end }
+            picks[#picks + 1] = { text = name or "", icon = T.TagIcon(id), art = g.groupName == "Expansion" and T.ExpArt(name) or nil, off = function() Browser.filters[g.groupName][id] = nil end }
         end
     end
     T.FilterChips(filterBar, picks, function()
@@ -985,15 +967,15 @@ local function build()
     local settings = theme:CreateButton(top, { text = "Settings", width = 74, height = 26, onClick = function() ns.Settings.Toggle(frame) end })
     settings:SetPoint("RIGHT", frame.close, "LEFT", -8, 0)
     sortDrop = theme:CreateDropdown(top, { width = 160, height = 26, items = sortItems,
-        onSelect = function(key) sortBy = key; Browser.Refresh() end })
-    sortDrop:SetPoint("RIGHT", settings, "LEFT", -8, 0)
+        onSelect = function(key) sortBy, sortBefore = key, nil; Browser.Refresh() end })
     charDrop = theme:CreateDropdown(top, { width = 180, height = 26, items = charItems, onSelect = setFor })
-    charDrop:SetPoint("RIGHT", sortDrop, "LEFT", -8, 0)
+    charDrop:SetPoint("RIGHT", settings, "LEFT", -8, 0)
+    sortDrop:SetPoint("RIGHT", charDrop, "LEFT", -8, 0) -- hidden in Vendors and Reputation, which have their own order
     labelDrops()
 
     search = theme:CreateField(top, { height = 26, onEnter = function() search:ClearFocus() end })
     search:SetPoint("LEFT", ver, "RIGHT", 18, 0)
-    search:SetPoint("RIGHT", charDrop, "LEFT", -12, 0)
+    search:SetPoint("RIGHT", sortDrop, "LEFT", -12, 0)
     search:SetFont(STANDARD_TEXT_FONT, 13, "")
     search:SetTextInsets(30, 28, 0, 0)
     local mag = search:CreateTexture(nil, "OVERLAY"); mag:SetSize(14, 14); mag:SetPoint("LEFT", 10, 0)
@@ -1009,7 +991,8 @@ local function build()
         local txt = self:GetText() or ""
         self.ph:SetShown(txt == ""); self.clear:SetShown(txt ~= "")
         query = txt:lower()
-        if query ~= "" and sortBy == "canGet" then sortBy = "best" end
+        if query ~= "" and sortBy == "canGet" then sortBy, sortBefore = "best", "canGet"
+        elseif query == "" and sortBefore then sortBy, sortBefore = sortBefore, nil end
         -- one redraw after you stop typing, not one per key
         Browser.typing = (Browser.typing or 0) + 1
         local mine = Browser.typing
@@ -1113,6 +1096,8 @@ function Browser.SetTab(name)
     useView(name == "Later" and "Later" or "Catalog")
     side:SetShown(catalog); gridArea:SetShown(catalog); panel.frame:SetShown(catalog)
     if Browser.sideLine then Browser.sideLine:SetShown(catalog) end
+    sortDrop:SetShown(catalog)
+    search:SetPoint("RIGHT", catalog and sortDrop or charDrop, "LEFT", -12, 0)
     if name == "Vendors" and ns.VendorsView and not Browser.vendorsView then
         Browser.vendorsView = ns.VendorsView.Create(frame, Browser.tabsFrame)
     end

@@ -309,6 +309,9 @@ function Directions.Effort(r)
     return n
 end
 
+-- Spaces that never break a line: the mark stays with the last word before it.
+local NBSP = "\194\160"
+local STAY = NBSP .. NBSP
 -- One line per step: "2.  Fly to X  known" (marks in the status colors).
 function Directions.Lines(steps)
     local T = ns.Theme
@@ -320,8 +323,8 @@ function Directions.Lines(steps)
             out[#out + 1] = check .. "|cff" .. ns.Theme.muted .. i .. ".  " .. st.text .. "|r"
         else
         local mark = ""
-        if st.known == true then mark = "  " .. T.Color("good", "known")
-        elseif st.known == false then mark = "  " .. T.Color("restrict", "not discovered")
+        if st.known == true then mark = STAY .. T.Color("good", "known")
+        elseif st.known == false then mark = STAY .. T.Color("restrict", "not" .. NBSP .. "discovered")
         elseif st.note then mark = (#st.note > 40 and "\n" or "  ") .. "|cff" .. T.muted .. st.note .. "|r" end
         out[#out + 1] = i .. ".  " .. st.text .. mark
         end

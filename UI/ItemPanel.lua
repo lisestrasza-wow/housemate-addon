@@ -10,6 +10,7 @@ local ItemPanel = {}
 ns.ItemPanel = ItemPanel
 
 local WIDTH = 340          -- content width
+local HEAD_W = 362         -- the header is as wide as the preview
 local PREVIEW_H = 230
 
 ---------------------------------------------------------------------------
@@ -187,13 +188,20 @@ local function rule(self)
     gap(self, 12)
 end
 
-local function label(self, str, suffix) text(self, str .. (suffix and (" · " .. suffix) or ""), "HousemateBold", 0, T.label); gap(self, 2) end
+local function label(self, kind, str, suffix) text(self, T.Heading(kind, str) .. (suffix and (" · " .. suffix) or ""), "HousemateBold", 0, T.label); gap(self, 2) end
 
-local CHIP_COL = {
-    good = { 0.09, 0.21, 0.15 }, warn = { 0.23, 0.18, 0.09 }, restrict = { 0.23, 0.11, 0.11 }, neutral = { 0.13, 0.15, 0.18 },
-    other = { 0.086, 0.165, 0.239 },
-}
 -- A row of chips: { {kind, text, atlas, status key, shorter text}, ... }
+-- Runs fn with the header as the place that gets the text; returns how high it became.
+local function inHead(self, fn)
+    local content, pool, used, cursor = self.content, self.pool, self.used, self.cursor
+    self.content, self.pool, self.used, self.cursor = self.head, self.headPool, self.headUsed, 0
+    fn(self)
+    local h = self.cursor
+    self.headUsed = self.used
+    self.content, self.pool, self.used, self.cursor = content, pool, used, cursor
+    return h
+end
+
 local function chips(self, list)
     if #list == 0 then return end
     local x, rowH = 0, 26 -- a row is as high as its highest chip
@@ -206,17 +214,13 @@ local function chips(self, list)
             return f
         end)
         local srcKind = type(c[1]) == "string" and c[1]:match("^tag:(.+)$")
+        T.Flat(chip, T.well, T.line)
+        chip.fs:SetText(c[2])
         if srcKind then
-            local hex = T.TAG[srcKind] or "B3B9C3"
-            local fill, border = T.TagFill(hex)
-            T.Flat(chip, fill, border, 4)
-            chip.fs:SetText(c[2]); chip.fs:SetTextColor(T.RGB(hex))
+            chip.fs:SetTextColor(T.Readable(T.TAG[srcKind] or T.text))
             chip.srcIcon = T.SetSourceIcon(chip.icon, srcKind, srcKind == "profession" and c[2] or nil)
         else
-            local col = CHIP_COL[c[1]] or CHIP_COL.neutral
-            T.Flat(chip, { col[1], col[2], col[3], 1 }, { col[1] + 0.08, col[2] + 0.08, col[3] + 0.08, 1 }, 4)
-            chip.fs:SetText(c[2])
-            chip.fs:SetTextColor(T.RGB(c[1] == "neutral" and "C9CED6" or c[1]))
+            chip.fs:SetTextColor(T.TextRGB(c[1] == "neutral" and T.text or c[1]))
         end
         chip.fs:ClearAllPoints()
         local iconW = 0
@@ -390,7 +394,7 @@ local function howToGet(self, res, isOwned, first, who)
     -- an achievement listed as its own way to get it isn't repeated at the vendors
     local source = {}
     for _, e in ipairs(res.offers or {}) do if (e.offer.kind == "achievement" or e.offer.kind == "treasure") and e.offer.name then source[e.offer.name] = true end end
-    if first then label(self, "2. Then Buy It") end
+    if first then label(self, "vendor", "2. Then Buy It") end
     for gi, g in ipairs(groups) do
         local e = g[1]
         local o = e.offer
@@ -434,7 +438,21 @@ local function howToGet(self, res, isOwned, first, who)
                 -- the faction only when it isn't yours
                 local f = p.faction and p.faction ~= me and p.faction or nil
                 local where = p.zone .. (f and ((p.zone ~= "" and " · " or "") .. f) or "")
-                text(self, icon(f and T.ATLAS[f]) .. "|cff" .. T.text .. p.name .. "|r" .. (where ~= "" and ("  |cff" .. T.muted .. where .. "|r") or ""), "HousemateBody", #g.places > 1 and 10 or 0)
+                -- one vendor: name and place on two lines beside the portrait; several: a line each
+                local one = #g.places == 1
+                local size, top = one and 40 or 24, self.cursor
+                local face = acquire(self, one and "face" or "smallface", function() return T.Portrait(self.content, size) end)
+                face:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -top); face:SetVendor(p.name, p.zone)
+                local name = icon(f and T.ATLAS[f]) .. "|cff" .. T.text .. p.name .. "|r"
+                if one then
+                    self.cursor = top + 2
+                    text(self, name, "HousemateBody", size + 10)
+                    if where ~= "" then text(self, where, "HousemateSmall", size + 10, T.muted) end
+                else
+                    self.cursor = top + 4
+                    text(self, name .. (where ~= "" and ("  |cff" .. T.muted .. where .. "|r") or ""), "HousemateBody", size + 8)
+                end
+                self.cursor = math.max(self.cursor, top + size + 6)
             end
         elseif o.kind == "shop" or o.kind == "promotion" then
             text(self, T.KIND[o.kind] .. (o.name and (": " .. o.name) or ""), "HousemateBody")
@@ -443,7 +461,7 @@ local function howToGet(self, res, isOwned, first, who)
             local where = ItemPanel.Where(o)
             if where then text(self, where, "HousemateSmall", 0, T.muted) end
         elseif o.kind == "profession" then
-            text(self, (T.KIND[o.kind] or o.kind) .. ": " .. (o.name or ""), "HousemateBody")
+            text(self, T.ProfessionText((T.KIND[o.kind] or o.kind) .. ": " .. (o.name or "")), "HousemateBody")
             text(self, "Craft it, or buy it on the Auction House", "HousemateSmall", 0, T.muted)
         else
             text(self, (T.KIND[o.kind] or o.kind) .. ": " .. (o.name or "") .. srcMark .. (zones ~= "" and ("  |cff" .. T.muted .. zones .. "|r") or ""), "HousemateBody")
@@ -494,7 +512,7 @@ function ItemPanel:QuestStart(res, sx, first)
     faction = q.otherFaction or faction
     local st = q.next
     rule(self)
-    label(self, first and (first.during and "1. Accept the Quest" or "1. Do the Quest First") or "How to Start the Quest", q.otherFaction)
+    label(self, "quest", first and (first.during and "1. Accept the Quest" or "1. Do the Quest First") or "How to Start the Quest", q.otherFaction)
     local need = ns.QuestStart.Title(q.quest.id) or (first and first.text) or ""
     if first then text(self, icon(T.ATLAS.lock) .. "Quest: " .. need, "HousemateBody", 0, "restrict")
     elseif q.next == q.quest then text(self, need, "HousemateBody") end
@@ -541,7 +559,7 @@ function ItemPanel:AchievementStart(res, sx)
                 a = a and a[faction]
                 if a then
                     rule(self)
-                    label(self, "How to Start the Achievement")
+                    label(self, "achievement", "How to Start the Achievement")
                     local done = c.snap and c.snap.questDone and c.snap.questDone(a.quest)
                     local on = c.isMe and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(a.quest)
                     if done or on then
@@ -620,14 +638,14 @@ local function crafting(self, entry)
     end
     if rec and rec.prof and rec.prof ~= "" then
         rule(self)
-        label(self, "Recipe")
+        label(self, "recipe", "Recipe")
         -- profession and skill, unless Blizzard's own line above already says them
         local said = false
         for _, o in ipairs(entry.fixed and entry.fixed.offers or {}) do if o.kind == "profession" then said = true end end
         if not said then
             local tier = rec.tier and rec.tier ~= "" and rec.tier:gsub("%s*/%s*", " or ") or rec.prof
             local skill = tonumber(rec.skill)
-            text(self, tier .. (skill and skill > 0 and (" (" .. skill .. ")") or ""), "HousemateBody")
+            text(self, T.ProfessionText(tier .. (skill and skill > 0 and (" (" .. skill .. ")") or "")), "HousemateBody")
         end
         local lines, spot = ItemPanel.LearnFrom(rec.learn, rec.prof)
         for _, l in ipairs(lines) do text(self, l, "HousemateSmall", 0, T.muted) end
@@ -636,7 +654,7 @@ local function crafting(self, entry)
     end
     if #mats == 0 then return end
     rule(self)
-    label(self, "Materials")
+    label(self, "materials", "Materials")
     for _, m in ipairs(mats) do
         local id, qty = m[1], m[2] or 1
         local have = 0
@@ -658,7 +676,8 @@ function ItemPanel:Render()
     releaseAll(self)
     self.cursor = 0
     if not entry then
-        self.preview:Hide(); self.bigIcon:Hide()
+        inHead(self, releaseAll)
+        self.preview:Hide(); self.head:Hide(); self.headLine:Hide()
         for _, b in pairs(self.buttons) do b:Hide() end
         if self.copyName then self.copyName:Hide() end
         -- centered in the panel
@@ -678,38 +697,6 @@ function ItemPanel:Render()
     local sx, w = subjectOf(entry)
     local res = sx and sx.res
     local isOwned = owned(info) > 0
-
-    -- preview: Blizzard's own model scene, as in the catalog
-    self:ShowModel(info)
-
-    -- name, placement cost on the right (Blizzard's house icon string)
-    local cost = T.PlacementCost(info.placementCost or 0)
-    local nameTop = self.cursor
-    local nameFS = text(self, T.QualityHex(info.quality) .. (info.name or "") .. "|r", "HousemateLarge", 0, nil)
-    nameFS:SetWidth(WIDTH - 56)
-    if not self.copyName then self.copyName = T.CopyButton(self.content) end
-    self.copyName:ClearAllPoints()
-    self.copyName:SetPoint("TOPRIGHT", self.content, "TOPLEFT", WIDTH, -(nameTop + 1))
-    self.copyName:SetScript("OnClick", function() T.Copy(info.name or "") end)
-    self.copyName:Show()
-    local metaTop = self.cursor
-    local costFS = acquire(self, "cost", function()
-        local f = self.content:CreateFontString(nil, "OVERLAY", "HousemateBody")
-        f:SetJustifyH("RIGHT")
-        return f
-    end)
-    costFS:SetText(cost)
-    costFS:SetPoint("TOPRIGHT", self.content, "TOPLEFT", WIDTH, -metaTop)
-    local meta = { T.SIZE[info.size] }
-    local exp = ns.Browser and ns.Browser.ExpansionName and ns.Browser.ExpansionName(entry)
-    if exp then meta[#meta + 1] = exp end
-    if info.canCustomize then meta[#meta + 1] = "Dyeable" end
-    -- Blizzard's own words for where it can go
-    if info.isAllowedOutdoors == false then meta[#meta + 1] = HOUSING_DECOR_ONLY_PLACEABLE_INSIDE or "Only placeable inside" end
-    if info.isAllowedIndoors == false then meta[#meta + 1] = HOUSING_DECOR_ONLY_PLACEABLE_OUTSIDE or "Only placeable outside" end
-    local metaFS = text(self, table.concat(meta, " · "), "HousemateSmall", 0, T.muted)
-    metaFS:SetWidth(WIDTH - 70)
-    gap(self, 6)
 
     -- the answer, in 1 or 2 chips
     local list, extra = {}, nil
@@ -765,7 +752,43 @@ function ItemPanel:Render()
             end
         end
     end
-    chips(self, list)
+    -- the header: what it is and where you stand
+    local headH = inHead(self, function()
+        releaseAll(self)
+        -- name, placement cost on the right (Blizzard's house icon string)
+        local cost = T.PlacementCost(info.placementCost or 0)
+        local nameTop = self.cursor
+        local nameFS = text(self, T.QualityHex(info.quality) .. (info.name or "") .. "|r", "HousemateLarge", 0, nil)
+        nameFS:SetWidth(HEAD_W - 56); self.cursor = nameTop + nameFS:GetStringHeight() + 5
+        if not self.copyName then self.copyName = T.CopyButton(self.content) end
+        self.copyName:ClearAllPoints()
+        self.copyName:SetPoint("TOPRIGHT", self.content, "TOPLEFT", HEAD_W, -(nameTop + 1))
+        self.copyName:SetScript("OnClick", function() T.Copy(info.name or "") end)
+        self.copyName:Show()
+        local metaTop = self.cursor
+        local costFS = acquire(self, "cost", function()
+            local f = self.content:CreateFontString(nil, "OVERLAY", "HousemateBody")
+            f:SetJustifyH("RIGHT")
+            return f
+        end)
+        costFS:SetText(cost)
+        costFS:SetPoint("TOPRIGHT", self.content, "TOPLEFT", HEAD_W, -metaTop)
+        local meta = { T.SIZE[info.size] }
+        local exp = ns.Browser and ns.Browser.ExpansionName and ns.Browser.ExpansionName(entry)
+        if exp then meta[#meta + 1] = exp end
+        if info.canCustomize then meta[#meta + 1] = "Dyeable" end
+        -- Blizzard's own words for where it can go
+        if info.isAllowedOutdoors == false then meta[#meta + 1] = HOUSING_DECOR_ONLY_PLACEABLE_INSIDE or "Only placeable inside" end
+        if info.isAllowedIndoors == false then meta[#meta + 1] = HOUSING_DECOR_ONLY_PLACEABLE_OUTSIDE or "Only placeable outside" end
+        local metaFS = text(self, table.concat(meta, " · "), "HousemateSmall", 0, T.muted)
+        metaFS:SetWidth(HEAD_W - 70); self.cursor = metaTop + metaFS:GetStringHeight() + 5
+        gap(self, 6)
+        chips(self, list)
+    end)
+    self.head:SetHeight(headH + 4); self.head:Show(); self.headLine:Show()
+    -- a low window: the picture gets smaller, so the text keeps its room
+    self.preview:SetHeight(math.max(110, math.min(PREVIEW_H, self.frame:GetHeight() - headH - 280)))
+    self.preview:ShowItem(info); self.preview:Show()
 
     -- progress toward the price, same bar as the catalog tile, numbers in the same color
     if not isOwned and res then
@@ -842,7 +865,7 @@ function ItemPanel:Render()
             rule(self)
             -- name the character only when we're sure it can get it now
             local mine = ns.App.Result and ns.App.Result(entry)
-            label(self, "Directions", forRace or to.faction or (not isOwned and mine and mine.verdict == "canGet" and UnitName("player")) or nil)
+            label(self, "directions", "Directions", forRace or to.faction or (not isOwned and mine and mine.verdict == "canGet" and UnitName("player")) or nil)
             for _, line in ipairs(ns.Directions.Lines(to.steps)) do text(self, line, "HousemateBody") end
         end
     end
@@ -856,14 +879,14 @@ function ItemPanel:Render()
             if r.kind == "quest" and r.ids then questReq = r end
         end
         if extra == "best" then
-            rule(self); label(self, "Best Character")
+            rule(self); label(self, "character", "Best Character")
             for i, x in ipairs(altCan) do
                 if i > 4 then break end
                 text(self, icon(T.ATLAS.owned) .. charName(x), "HousemateBody", 0, nil, amountText(keyCost(x.res)))
             end
         elseif shortReq and shortReq.kind == "reputation" and shortReq.factionID then
             local shared = ns.Live.api.isAccountWideRep(shortReq.factionID) == true
-            rule(self); label(self, shared and "Reputation" or "Reputation by Character")
+            rule(self); label(self, "progress", shared and "Reputation" or "Reputation by Character")
             for i, x in ipairs(w) do
                 if shared and i > 1 then break end
                 local st = x.char.snap and x.char.snap.reaction and x.char.snap.reaction(shortReq.factionID)
@@ -871,7 +894,7 @@ function ItemPanel:Render()
             end
         elseif questReq then
             -- who finished the quest: the decor is unlocked for them
-            rule(self); label(self, "Quest Done On")
+            rule(self); label(self, "quest", "Quest Done On")
             local any = false
             for _, x in ipairs(w) do
                 local done = false
@@ -889,12 +912,12 @@ function ItemPanel:Render()
                 end
                 table.sort(rows, function(a, b) return a.have > b.have end)
                 if #rows > 0 then
-                    rule(self); label(self, "Closest Character")
+                    rule(self); label(self, "character", "Closest Character")
                     for i = 1, math.min(3, #rows) do text(self, charName(rows[i].x), "HousemateBody", 0, nil, amountText(rows[i].c)) end
                 end
             end
         elseif extra == "event" and e and e.event then
-            rule(self); label(self, "When")
+            rule(self); label(self, "event", "When")
             if e.event.next then
                 text(self, "Next: " .. ns.Events.FormatTime(e.event.next))
                 local b = acquire(self, "clock", function()
@@ -987,34 +1010,6 @@ function ItemPanel:Actions(entry)
     self.cursor = self.cursor + 48
 end
 
--- 3D model, the way Blizzard's catalog preview does it; the big icon when there's no model.
-function ItemPanel:ShowModel(info)
-    local ok = false
-    if info.asset and self.scene then
-        ok = pcall(function()
-            local sceneID = info.uiModelSceneID or (Constants and Constants.HousingCatalogConsts and Constants.HousingCatalogConsts.HOUSING_CATALOG_DECOR_MODELSCENEID_DEFAULT)
-            local force = self.lastRecord ~= info.recordID
-            self.lastRecord = info.recordID
-            self.scene:TransitionToModelSceneID(sceneID, CAMERA_TRANSITION_TYPE_IMMEDIATE, CAMERA_MODIFICATION_TYPE_DISCARD, force)
-            local actor = self.scene:GetActorByTag("decor")
-            if not actor then error("no actor") end
-            actor:SetPreferModelCollisionBounds(true)
-            actor:SetModelByFileID(info.asset)
-        end)
-    end
-    self.preview:Show()
-    if ok then
-        self.scene:Show(); if self.controls then self.controls:Show() end
-        self.bigIcon:Hide()
-    else
-        if self.scene then self.scene:Hide() end
-        if self.controls then self.controls:Hide() end
-        if info.iconTexture then self.bigIcon:SetTexture(info.iconTexture)
-        elseif info.iconAtlas then self.bigIcon:SetAtlas(info.iconAtlas) end
-        self.bigIcon:Show()
-    end
-end
-
 function ItemPanel:SetEntry(entry)
     self.entry = entry
     ItemPanel.current = self
@@ -1027,32 +1022,19 @@ function ItemPanel.Create(parent)
     T.Flat(frame, T.panel, T.line, 12)
     self.frame = frame
 
-    -- preview area
-    local preview = CreateFrame("Frame", nil, frame)
-    T.Flat(preview, T.tile, T.line, 8)
-    preview:SetPoint("TOPLEFT", 12, -12)
-    preview:SetPoint("TOPRIGHT", -12, -12)
-    preview:SetHeight(PREVIEW_H)
+    -- the header stays in view: name, size, expansion, placement cost and status
+    self.head = CreateFrame("Frame", nil, frame)
+    self.head:SetPoint("TOPLEFT", 14, -14); self.head:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+    self.headPool, self.headUsed = {}, {}
+    self.headLine = T.Divider(frame); self.headLine:SetPoint("TOPLEFT", self.head, "BOTTOMLEFT", 0, 0); self.headLine:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+    -- the same preview as in Vendors and Reputation
+    local preview = ItemPanel.NewPreview(frame, PREVIEW_H)
+    preview:SetPoint("TOPLEFT", self.headLine, "BOTTOMLEFT", 0, -12); preview:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
     self.preview = preview
-    local okScene, scene = pcall(CreateFrame, "ModelScene", nil, preview, "PanningModelSceneMixinTemplate")
-    if okScene and scene then
-        scene:SetPoint("TOPLEFT", 1, -1); scene:SetPoint("BOTTOMRIGHT", -1, 30)
-        self.scene = scene
-        local okC, controls = pcall(CreateFrame, "Frame", nil, preview, "ModelSceneControlFrameTemplate")
-        if okC and controls then
-            controls:SetPoint("BOTTOM", 0, 6)
-            pcall(controls.SetModelScene, controls, scene)
-            self.controls = controls
-        end
-    end
-    self.bigIcon = preview:CreateTexture(nil, "ARTWORK")
-    self.bigIcon:SetSize(128, 128)
-    self.bigIcon:SetPoint("CENTER")
-    self.bigIcon:Hide()
 
     -- text below
     local scroll = CreateFrame("ScrollFrame", nil, frame, "ScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 2, -12)
+    scroll:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 0, -12)
     scroll:SetPoint("BOTTOMRIGHT", -26, 10)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(WIDTH, 10)
@@ -1068,12 +1050,21 @@ ItemPanel.WIDTH = WIDTH + 24 + 26
 -- scene with turn / zoom / reset controls, the icon when there's no model.
 function ItemPanel.NewPreview(parent, height)
     local pv = CreateFrame("Frame", nil, parent)
-    T.Flat(pv, T.tile, T.line, 8)
+    T.Flat(pv, T.tile, T.frame, 8)
     pv:SetHeight(height or 200)
     local okS, scene = pcall(CreateFrame, "ModelScene", nil, pv, "PanningModelSceneMixinTemplate")
     if okS and scene then
         scene:SetPoint("TOPLEFT", 1, -1); scene:SetPoint("BOTTOMRIGHT", -1, 30)
         pv.scene = scene
+        -- Blizzard's camera distance suits a square picture; ours is wide and low, so start farther back.
+        function pv:Frame()
+            local cam = scene:GetActiveCamera()
+            local w, h = scene:GetSize()
+            if not (cam and cam.SetZoomDistance and cam:GetZoomDistance() and h > 0) then return end
+            cam:SetZoomDistance(math.min(cam:GetMaxZoomDistance(), cam:GetZoomDistance() * math.max(1, math.min(1.8, w / h))))
+            cam:SnapAllInterpolatedValues(); cam:UpdateCameraOrientationAndPosition()
+        end
+        scene:SetResetCallback(function() pcall(pv.Frame, pv) end) -- the Reset button under the picture
         local okC, controls = pcall(CreateFrame, "Frame", nil, pv, "ModelSceneControlFrameTemplate")
         if okC and controls then
             controls:SetPoint("BOTTOM", 0, 6)
@@ -1082,10 +1073,7 @@ function ItemPanel.NewPreview(parent, height)
         end
     end
     pv.icon = pv:CreateTexture(nil, "ARTWORK"); pv.icon:SetSize(96, 96); pv.icon:SetPoint("CENTER", 0, 10); pv.icon:Hide()
-    pv.cap = pv:CreateFontString(nil, "OVERLAY", "HousemateSmall"); pv.cap:SetPoint("TOPLEFT", 10, -8); pv.cap:SetPoint("RIGHT", -10, 0)
-    pv.cap:SetTextColor(0.96, 0.92, 0.87); pv.cap:SetJustifyH("LEFT"); pv.cap:SetWordWrap(false)
-    function pv:ShowItem(info, caption)
-        self.cap:SetText(caption or (info and info.name) or "")
+    function pv:ShowItem(info)
         if not info then if self.scene then self.scene:Hide() end; self.icon:Hide(); return end
         local ok = false
         if info.asset and self.scene then
@@ -1098,6 +1086,7 @@ function ItemPanel.NewPreview(parent, height)
                 if not actor then error("no actor") end
                 actor:SetPreferModelCollisionBounds(true)
                 actor:SetModelByFileID(info.asset)
+                if force then pcall(self.Frame, self) end -- another decor only: your own zoom stays
             end)
         end
         if ok then
@@ -1110,4 +1099,33 @@ function ItemPanel.NewPreview(parent, height)
         end
     end
     return pv
+end
+
+-- "Selected Decor", the same in Vendors and Reputation: name and status, the 3D preview, and its button.
+function ItemPanel.NewSelected(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    f.label = f:CreateFontString(nil, "OVERLAY", "HousemateBold"); f.label:SetPoint("TOPLEFT", 0, -3); f.label:SetText(T.Heading("selected", "Selected Decor")); T.TextColor(f.label, "label")
+    f.pill = T.Pill(f); f.pill:SetPoint("TOPRIGHT", 0, 0)
+    f.name = f:CreateFontString(nil, "OVERLAY", "HousemateBody"); f.name:SetPoint("TOPLEFT", 0, -28); f.name:SetJustifyH("LEFT"); f.name:SetWordWrap(true)
+    f.preview = ItemPanel.NewPreview(f, 190)
+    f.view = T.Button(f, "View in Catalog", 128, true) -- the main action, under the picture
+    f.view:SetPoint("TOPLEFT", f.preview, "BOTTOMLEFT", 0, -8); f.view:SetPoint("TOPRIGHT", f.preview, "BOTTOMRIGHT", 0, -8)
+    f.view:SetScript("OnClick", function() if f.entry then ns.Browser.Reveal(f.entry) end end)
+    -- room: the height you have; the picture gives way first. Returns the height it takes.
+    function f:SetDecor(entry, width, level, room)
+        self.entry = entry
+        self.name:SetWidth(width)
+        self.name:SetText(T.QualityHex(entry.info.quality) .. (entry.info.name or "") .. "|r" .. (level and ("  |cff" .. T.muted .. level .. "|r") or ""))
+        T.SetPill(self.pill, (ns.Browser.Bucket(entry)))
+        local top = 28 + math.ceil(self.name:GetStringHeight()) + 8
+        local h = room and math.min(190, room - top - 36) or 190
+        if h < 110 then h = math.max(60, math.min(110, h + 44)) end -- a very low window: one row of the list instead of two
+        self.preview:SetHeight(h)
+        self.preview:ClearAllPoints(); self.preview:SetPoint("TOPLEFT", 0, -top); self.preview:SetPoint("TOPRIGHT", 0, -top)
+        self.preview:ShowItem(entry.info)
+        self:SetSize(width, top + h + 36)
+        self:Show()
+        return top + h + 36
+    end
+    return f
 end

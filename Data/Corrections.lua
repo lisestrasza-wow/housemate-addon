@@ -84,6 +84,9 @@ ns.Corrections.vendorCondition = {
 -- Source: Blizzard's Faction and FriendshipRepReaction tables, build 12.1.7.71586.
 local FRIEND = { "Stranger", "Acquaintance", "Buddy", "Friend", "Good Friend", "Best Friend" }
 ns.Corrections.friendship = { [1273] = FRIEND, [1275] = FRIEND, [1280] = FRIEND, [1283] = FRIEND }
+-- Reputation between two friendship ranks: the same for all of these. Source: Blizzard's
+-- FriendshipRepReaction table (0, 8,400, 16,800 ... 42,000).
+ns.Corrections.friendshipStep = 8400
 -- The expansion of a reputation whose decor Blizzard tags with none.
 -- Source: the group each sits under in Blizzard's Faction table, build 12.1.7.71586.
 ns.Corrections.factionExpansion = {
