@@ -34,7 +34,7 @@ $TocChanged = $IsNew -or ((Get-FileHash $RepoToc).Hash -ne (Get-FileHash $Target
 $OldVersion = if ($IsNew) { "not installed" } else { (Get-AddonInfo $TargetToc).Version }
 Write-Host "Deploying $($New.Name) $($New.Version) (installed now: $OldVersion)" -ForegroundColor Cyan
 
-robocopy $RepoDir $Target /MIR /XD .git .vscode /XF *.md .claudeignore .ignore deploy.ps1 | Out-Null
+robocopy $RepoDir $Target /MIR /XD .git .vscode /XF *.md .claudeignore .ignore deploy.ps1 share.ps1 | Out-Null
 if ($LASTEXITCODE -ge 8) {
     Write-Host "Copy failed (robocopy code $LASTEXITCODE)." -ForegroundColor Red
     exit 1

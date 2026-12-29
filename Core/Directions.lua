@@ -380,6 +380,19 @@ function Directions.ZoneMap(zone)
     return zoneIndex[zone]
 end
 
+-- The continent a zone is on, in Blizzard's words ("Eastern Kingdoms"). nil when it's on none, or is one itself.
+local continentName = {}
+local CONTINENT = { ["Shadowforge City"] = 13 } -- inside Blackrock Depths, whose map hangs on no continent
+function Directions.Continent(zone)
+    if not zone or zone == "" then return nil end
+    if not continentName[zone] then
+        local id = CONTINENT[zone] or continentOf(Directions.ZoneMap(zone))
+        local info = id and C_Map.GetMapInfo(id)
+        continentName[zone] = info and info.name
+    end
+    return continentName[zone] ~= zone and continentName[zone] or nil
+end
+
 -- The expansion a zone came with, by the closest map around it.
 local EXPANSION = { [12] = "Classic", [13] = "Classic", [101] = "Burning Crusade", [113] = "Wrath of the Lich King", [217] = "Cataclysm",
     [424] = "Mists of Pandaria", [572] = "Warlords of Draenor", [619] = "Legion", [875] = "Battle for Azeroth", [876] = "Battle for Azeroth",

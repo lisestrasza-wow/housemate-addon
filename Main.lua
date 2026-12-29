@@ -16,28 +16,32 @@ App.fixes = ns.Fixes.New({
     vendors = ns.Vendors,
 })
 
--- Saved for Later: decor to get soon, for the whole account. { [recordID] = when }
--- Collected decor stays on the list until the player removes it.
--- (Under "wishlist" in the saved data, its name until 0.21, so nobody loses a list.)
-function App.ToggleLater(recordID)
-    local list = App.later
+-- Two lists for the whole account, { [recordID] = when }:
+--   later     = Saved for Later: decor to get soon. Collected decor stays on it until the player
+--               removes it. (Under "wishlist" in the saved data, its name until 0.21.)
+--   favorites = Favorites: decor the player really likes, collected or not.
+local function changed() if ns.Browser then ns.Browser.ListChanged() end end
+local function toggle(list, recordID)
     if not list then return end
     if list[recordID] then list[recordID] = nil else list[recordID] = time() end
-    if ns.Browser then ns.Browser.LaterChanged() end
+    changed()
 end
+function App.ToggleLater(recordID) toggle(App.later, recordID) end
+function App.ToggleFavorite(recordID) toggle(App.favorites, recordID) end
 -- Add or remove many at once (one redraw, not one per item).
 function App.AddToLater(ids)
     local list = App.later
     if not list then return end
     local now = time()
     for _, id in ipairs(ids) do list[id] = list[id] or now end
-    if ns.Browser then ns.Browser.LaterChanged() end
+    changed()
 end
-function App.RemoveFromLater(ids)
-    local list = App.later
+-- name = "later" | "favorites"
+function App.RemoveFrom(name, ids)
+    local list = App[name]
     if not list then return end
     for _, id in ipairs(ids) do list[id] = nil end
-    if ns.Browser then ns.Browser.LaterChanged() end
+    changed()
 end
 
 -- Event-only vendors: only count as "now" while Blizzard's calendar says the event is on.
@@ -58,36 +62,28 @@ end
 
 -- Answers for every catalog item, kept in one store until something changes.
 --   me     = [recordID] result for the character you're playing
---   alt    = [character key][recordID] verdict word only (small; full results
---            for an alt are worked out when you open an item)
---   pick   = [recordID] full result for the character picked at the top
+--   pick   = [recordID] result for the character picked at the top, when it's another one
 --   bucket = [recordID] status, prog = [recordID] progress toward the price
 -- A new store is filled a few milliseconds at a time (App.Warm) while the
 -- window keeps showing the old one, so nothing freezes the game.
 local SLICE = 4 -- milliseconds of work per frame
-local function newStore(old, keepAlts)
-    return { me = {}, alt = keepAlts and old and old.alt or {}, pick = {}, bucket = {}, prog = {}, ready = false, forKey = App.forKey }
+local function newStore()
+    return { me = {}, pick = {}, bucket = {}, prog = {}, ready = false, forKey = App.forKey }
 end
 local store = newStore()
 local active = store   -- the store being read or filled right now
-local stale, dropAlts, infoStale = false, false, false
+local stale, infoStale = false, false
 local warming, warmDone
 
 local function windowShown() return ns.Browser and ns.Browser.IsShown and ns.Browser.IsShown() end
 
--- parts: what changed (nil = everything). Bag and quest changes only touch the
--- character you're playing, so the alts' answers are kept.
-local KEEP_ALTS = { items = true, quests = true }
-function App.Invalidate(parts)
-    local keep = parts ~= nil
-    for p in pairs(parts or {}) do if not KEEP_ALTS[p] then keep = false end end
+-- Something changed: work the answers out again.
+function App.Invalidate()
     if windowShown() and store.ready then
         stale = true
-        dropAlts = dropAlts or not keep
     else
-        store = newStore(store, keep and not dropAlts)
+        store = newStore()
         active, stale, warming = store, false, nil
-        dropAlts = false
     end
 end
 
@@ -111,10 +107,10 @@ function App.Warm(onDone)
         return
     end
     local onlyPick = store.ready and not stale and not infoStale -- just another character picked
-    local job = newStore(store, not dropAlts)
+    local job = newStore()
     if onlyPick then job.me, job.chars = store.me, store.chars end
     local readInfo = infoStale
-    stale, dropAlts, infoStale, warming = false, false, false, job
+    stale, infoStale, warming = false, false, job
     local list, i = {}, 1
     for _, e in pairs(ns.Catalog.entries) do list[#list + 1] = e end
     local function slice()
@@ -144,7 +140,7 @@ function App.Warm(onDone)
         if ns.Browser and ns.Browser.ResetCounts then ns.Browser.ResetCounts() end
         local fn = warmDone; warmDone = nil
         if fn then fn() end
-        if stale then App.RequestRefresh() end -- something changed while we worked
+        if stale or job.forKey ~= App.forKey then App.RequestRefresh() end -- something changed, or another character was picked, while we worked
     end
     step()
 end
@@ -154,7 +150,7 @@ function App.Release()
     C_Timer.After(60, function()
         if windowShown() then return end
         store = newStore()
-        active, warming, stale, dropAlts = store, nil, false, false
+        active, warming, stale = store, nil, false
     end)
 end
 
@@ -165,6 +161,7 @@ local function doRefresh()
     refreshQueued = false
     if InCombatLockdown() then combatDirty = true; return end
     if ns.TestWindow then ns.TestWindow.Refresh() end
+    ns.MapVendors.Changed()
     if not windowShown() then return end
     if ns.Catalog.ready and App.lookups and App.NeedsWarm() then App.Warm(ns.Browser.Refresh) else ns.Browser.Refresh() end
 end
@@ -184,21 +181,23 @@ function App.Characters()
     return active.chars or {}
 end
 
--- How much you have of a "currency", an "item" or "money": the character picked at
--- the top, or everyone together (then also who has what). nil when it was never saved.
-function App.Held(kind, id)
-    if not App.characters then return nil end
+-- The character every tab is about: the one picked at the top (App.forKey), else
+-- the one you're playing. Only Collected is the same for the whole account.
+function App.Picked(key)
+    key = key or App.forKey
     local chars = App.Characters()
-    if App.forKey ~= "warband" then
-        for _, c in ipairs(chars) do
-            if c.key == App.forKey then
-                if kind == "currency" then return c.snap.currency(id) end
-                if kind == "item" then return c.snap.itemCount(id) end
-                return c.snap.money
-            end
-        end
-    end
-    return App.characters:Total(kind, id, chars)
+    for _, c in ipairs(chars) do if c.key == key then return c end end
+    return chars[1]
+end
+
+-- How much the picked character has of a "currency", an "item" or "money".
+-- nil when it was never saved.
+function App.Held(kind, id)
+    local c = App.Picked()
+    if not c then return nil end
+    if kind == "currency" then return c.snap.currency(id) end
+    if kind == "item" then return c.snap.itemCount(id) end
+    return c.snap.money
 end
 
 function App.Result(entry)
@@ -231,15 +230,6 @@ function App.ResultFor(entry, c)
     return r
 end
 
-local function verdictFor(entry, c)
-    if c.isMe then local r = App.Result(entry); return r and r.verdict end
-    local list = active.alt[c.key]
-    if not list then list = {}; active.alt[c.key] = list end
-    local v = list[entry.recordID]
-    if not v then v = App.ResultFor(entry, c).verdict; list[entry.recordID] = v end
-    return v
-end
-
 -- One item for the whole warband: { { char = c, res = result }, ... },
 -- current character first (its result is App.Result).
 function App.Warband(entry)
@@ -251,29 +241,16 @@ function App.Warband(entry)
     return w
 end
 
--- Whose answer the Decor tab shows: "warband" (default) or a character key.
-App.forKey = "warband"
-
--- The short answer for one item under App.forKey:
--- { can = true|false|nil, res = result to describe, who = { names that can buy now } }
--- can = true: someone in scope can get it now; false: we know nobody can yet;
--- nil: can't be judged (no price, drop, profession...).
+-- The short answer for one item and the picked character:
+-- { can = true|false|nil, res = result to describe }
+-- can = true: can get it now; false: can't yet; nil: can't be judged (no price, drop, profession...).
 local KNOWN_NO = { short = true, otherFaction = true, eventOnly = true }
 function App.Answer(entry)
-    local who, res, anyNo = {}, nil, false
-    local all = active.forKey == "warband"
-    for _, c in ipairs(App.Characters()) do
-        if all or active.forKey == c.key then
-            local v = verdictFor(entry, c)
-            if v == "canGet" then who[#who + 1] = c.name or "" end
-            if KNOWN_NO[v] then anyNo = true end
-            -- describe with the current character's result when it's in scope, else the picked one's
-            if c.isMe or not all then res = App.ResultFor(entry, c) end
-        end
-    end
+    local c = App.Picked(active.forKey)
+    local res = c and App.ResultFor(entry, c)
     local can
-    if #who > 0 then can = true elseif anyNo then can = false end
-    return { can = can, res = res, who = who }
+    if res and res.verdict == "canGet" then can = true elseif res and KNOWN_NO[res.verdict] then can = false end
+    return { can = can, res = res }
 end
 
 -- Status of one item: "collected" | "canNow" | "close" | "cantYet" | "others"
@@ -308,9 +285,11 @@ loader:SetScript("OnEvent", function(self, event, name)
     local saved = HousemateDB
     saved.wishlist = saved.wishlist or {}
     App.later = saved.wishlist
+    if type(saved.favorites) ~= "table" then saved.favorites = {} end
+    App.favorites = saved.favorites
     saved.window = saved.window or {}
     App.window = saved.window
-    App.forKey = saved.forKey or "warband"
+    saved.forKey = nil -- no longer saved: every login starts on the character you're playing
     App.saved = saved
     -- your theme and saved themes (Settings, see UI/Settings.lua)
     if type(saved.appearance) ~= "table" then saved.appearance = {} end
@@ -326,11 +305,12 @@ loader:SetScript("OnEvent", function(self, event, name)
         function() return ns.Catalog.ready and ns.Catalog.Interest(App.lookups, App.catalogVersion) or {} end,
         function(chars, lookups)
             App.characters, App.lookups = chars, lookups
+            App.forKey = chars:Key()
             ns.Events.Read(App.EventsChanged)
             App.ReadCatalog()
         end,
-        function(parts)
-            App.Invalidate(parts)
+        function()
+            App.Invalidate()
             App.RequestRefresh()
         end)
 end)
@@ -344,6 +324,7 @@ function App.ReadCatalog()
         App.characters:Snapshot(nil)
         App.Invalidate()
         App.RequestRefresh()
+        ns.Merchant.Changed()
     end)
 end
 

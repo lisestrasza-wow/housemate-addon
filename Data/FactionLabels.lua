@@ -1,5 +1,5 @@
 -- Generated from Decor Probe scans on 19 Dec 2026, build 12.1.7.71586:
--- Alliance (Kiittyperry, Stormrage) vs Horde (Manalisa, Stormrage).
+-- Alliance vs Horde.
 -- An offer is labeled only when it appears in one faction's catalog text and not the other's.
 local _, ns = ...
 ns = ns or {}

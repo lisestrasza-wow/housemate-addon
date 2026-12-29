@@ -43,6 +43,7 @@ end
 -- Data: every vendor in the catalog, with its decor
 ---------------------------------------------------------------------------
 local vendors, expOrder
+local all, allFor -- the same list, without the expansions
 
 local function expansionOfVendor(v)
     -- holiday vendors (Winter Veil, Brewfest...) belong to no expansion
@@ -66,8 +67,10 @@ local function expansionOfVendor(v)
     return best or (exp and T.ExpKey(exp)) or "Other"
 end
 
-local function build()
-    vendors = {}
+-- Every vendor, read once per catalog. The world map uses it too, also before the window was ever opened.
+function VendorsView.All()
+    if all and allFor == ns.App.catalogVersion then return all end
+    all, allFor = {}, ns.App.catalogVersion
     local byKey = {}
     for _, entry in pairs(ns.Catalog.entries) do
         for _, o in ipairs(entry.fixed.offers or {}) do
@@ -82,40 +85,44 @@ local function build()
                         if not f and loc then f = (loc.f == "A" and "Alliance") or (loc.f == "H" and "Horde") or nil end
                         v = { key = key, name = o.name, zone = z, faction = f, loc = loc, note = (loc and loc.note) or o.availability, items = {}, seen = {} }
                         byKey[key] = v
-                        vendors[#vendors + 1] = v
+                        all[#all + 1] = v
                     end
                     if not v.seen[entry.recordID] then v.seen[entry.recordID] = true; v.items[#v.items + 1] = entry end
                 end
             end
         end
     end
-    for _, v in ipairs(vendors) do
-        v.exp = expansionOfVendor(v)
+    for _, v in ipairs(all) do
         table.sort(v.items, function(a, b) return (a.info.name or "") < (b.info.name or "") end)
     end
+    return all
+end
+
+local function build()
+    vendors = VendorsView.All()
+    for _, v in ipairs(vendors) do v.exp = expansionOfVendor(v) end
     -- expansions in Blizzard's order (Expansion tag order), unknown last
     expOrder = {}
     local g = ns.Browser.expansionGroup
     for _, t in pairs(g and g.tags or {}) do if t.tagName then expOrder[t.tagName] = t.orderIndex or 50 end end
 end
 
--- Per vendor, for the character picked in the top bar (or the warband).
+-- Per vendor, for the character picked in the top bar.
 -- A vendor's status is its best one: Collected (all), else Can get now, Close,
 -- Can't get yet, Others, so each vendor counts once and the counts add up.
 local function stats(v)
-    local total, ownedN, n, who = #v.items, 0, { canNow = 0, close = 0, cantYet = 0, others = 0 }, nil
+    local total, ownedN, n = #v.items, 0, { canNow = 0, close = 0, cantYet = 0, others = 0 }
     for _, entry in ipairs(v.items) do
         if ns.Browser.Owned(entry.info) > 0 then ownedN = ownedN + 1
         else
             local b = ns.Browser.Bucket(entry)
             n[b] = (n[b] or 0) + 1
-            if b == "canNow" then who = who or ns.App.Answer(entry).who[1] end
         end
     end
     local st = "others"
     if ownedN == total then st = "collected"
     else for _, k in ipairs(T.STATUS_ORDER) do if (n[k] or 0) > 0 then st = k; break end end end
-    return total, ownedN, st, n[st] or 0, who, n
+    return total, ownedN, st, n[st] or 0, n
 end
 
 local function eventOn(v)
@@ -124,6 +131,7 @@ local function eventOn(v)
     if not st then return nil end
     return st.on and true or false, st
 end
+VendorsView.EventOn = eventOn
 
 ---------------------------------------------------------------------------
 -- View
@@ -157,11 +165,13 @@ function VendorsView.Create(parent, tabsFrame)
     det.name:SetWidth(DETAIL_W - 28 - 58 - DET_X); det.name:SetJustifyH("LEFT") -- a long name wraps before the Copy button
     det.sub = det:CreateFontString(nil, "OVERLAY", "HousemateSmall"); det.sub:SetPoint("TOPLEFT", det.name, "BOTTOMLEFT", 0, -4); T.TextColor(det.sub, "muted")
     det.sub:SetWidth(DETAIL_W - 28 - 58 - DET_X); det.sub:SetJustifyH("LEFT")
-    det.where = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.where:SetPoint("TOPLEFT", det.sub, "BOTTOMLEFT", 0, -10)
-    det.where:SetJustifyH("LEFT"); det.where:SetWidth(DETAIL_W - 90 - DET_X)
+    det.where = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.where:SetPoint("TOPLEFT", det.sub, "BOTTOMLEFT", 0, -7)
+    det.where:SetJustifyH("LEFT"); det.where:SetWidth(DETAIL_W - 28 - DET_X)
+    det.spot = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.spot:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", 0, -6)
+    det.spot:SetJustifyH("LEFT"); det.spot:SetWidth(DETAIL_W - 28 - DET_X - 112); T.TextColor(det.spot, "muted")
     det.copyName = T.CopyButton(det); det.copyName:SetPoint("TOPRIGHT", -14, -16)
-    det.copyWhere = T.CopyButton(det); det.copyWhere:SetPoint("TOPRIGHT", det.copyName, "BOTTOMRIGHT", 0, -32)
-    det.line = T.Divider(det); det.line:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", -DET_X, -14); det.line:SetPoint("RIGHT", det, "RIGHT", -14, 0)
+    det.copyWhere = T.CopyButton(det, "Copy Location", 104); det.copyWhere:SetPoint("TOPRIGHT", det.where, "BOTTOMLEFT", DETAIL_W - 28 - DET_X, -2) -- beside the coordinates it copies
+    det.line = T.Divider(det); det.line:SetPoint("RIGHT", det, "RIGHT", -14, 0) -- its top: ShowVendor
     det.dirLabel = det:CreateFontString(nil, "OVERLAY", "HousemateBold"); det.dirLabel:SetPoint("TOPLEFT", det.line, "BOTTOMLEFT", 0, -8)
     T.TextColor(det.dirLabel, "label")
     det.dir = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.dir:SetPoint("TOPLEFT", det.dirLabel, "BOTTOMLEFT", 0, -6)
@@ -266,7 +276,7 @@ function VendorsView:InitRow(row, d)
         local c = card(row, i)
         c.v = v
         c:ClearAllPoints(); c:SetSize(w, CARD_H); c:SetPoint("TOPLEFT", (i - 1) * (w + GAP), 0)
-        local total, ownedN, st, stN, who, n = stats(v)
+        local total, ownedN, st, stN, n = stats(v)
         local nameX
         if v.faction and T.HasAtlas(T.ATLAS[v.faction] or "") then c.fac:SetAtlas(T.ATLAS[v.faction]); c.fac:Show()
         elseif v.note and ns.Events.Requirement(v.note) and T.HasAtlas(T.ATLAS.clock) then c.fac:SetAtlas(T.ATLAS.clock); c.fac:Show()
@@ -292,7 +302,6 @@ function VendorsView:InitRow(row, d)
         local on, est = eventOn(v)
         T.SetPill(c.pill, st, st ~= "collected" and stN or nil)
         local sub = ""
-        if st == "canNow" and who then sub = who end
         if v.note then
             local req = ns.Events.Requirement(v.note)
             sub = (req and req.label or v.note) .. (on == false and ", not on now" or (on and est and est.ends and (", until " .. ns.Events.FormatTime(est.ends)) or ""))
@@ -326,6 +335,7 @@ function VendorsView:BuildSide(counts, exps)
     side:Header("Status")
     side:Row({ text = "All Vendors", count = counts.all, on = show == nil, onClick = status(nil) })
     side:Row({ text = "Collected", count = counts.collected, on = show == "collected", st = "collected", onClick = status("collected") })
+    side:Row({ text = "Uncollected", count = counts.all - counts.collected, on = show == "missing", st = "missing", onClick = status("missing") })
     side:Line()
     for _, k in ipairs(T.STATUS_ORDER) do
         side:Row({ text = T.STATUS[k].label, count = counts[k], on = show == k, st = k, onClick = status(k) })
@@ -373,7 +383,7 @@ function VendorsView:ShowVendor(v)
     local det = self.det
     for _, r in ipairs(det.rows) do r:Hide() end
     if not v then
-        det.face:Hide(); det.name:SetText("Pick a vendor"); det.sub:SetText(""); det.where:SetText("")
+        det.face:Hide(); det.name:SetText("Pick a vendor"); det.sub:SetText(""); det.where:SetText(""); det.spot:Hide(); det.line:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", -DET_X, -10)
         det.later:Hide(); det.track:Hide(); det.copyName:Hide(); det.copyWhere:Hide()
         det.dirLabel:Hide(); det.dir:Hide(); det.selected:Hide(); det.label:Hide()
         return
@@ -387,16 +397,18 @@ function VendorsView:ShowVendor(v)
     local races = ns.Corrections.vendorRace[v.name]
     if races then sub[#sub + 1] = ns.RaceNames(races) .. " only" end
     det.sub:SetText(table.concat(sub, " · "))
-    local where = v.zone ~= "" and v.zone or ""
-    if v.loc and v.loc.place then where = where .. string.format("  |cff%sfrom %s %.1f, %.1f|r", T.muted, v.loc.place, v.loc.x, v.loc.y)
-    elseif v.loc and v.loc.x then where = where .. string.format("  |cff%s%.1f, %.1f|r", T.muted, v.loc.x, v.loc.y) end
+    local where = T.ZoneText(v.zone)
+    local at = v.loc and v.loc.x and string.format("%.1f, %.1f", v.loc.x, v.loc.y)
+    det.spot:SetText(at and ((v.loc.place and ("From " .. v.loc.place .. "  ") or "") .. at) or "")
+    det.spot:SetShown(at and true or false)
+    det.line:SetPoint("TOPLEFT", at and det.spot or det.where, "BOTTOMLEFT", -DET_X, -10)
     local on, st = eventOn(v)
     if v.note then
         local req = ns.Events.Requirement(v.note)
         local label = (req and req.label) or v.note
         local when = (on and st and st.ends and (T.Color("good", "on now") .. ", until " .. ns.Events.FormatTime(st.ends))) or (on == false and (T.Color("restrict", "not on now") .. (st and st.next and (", next " .. ns.Events.FormatTime(st.next)) or ""))) or ""
         if st and (st.ends or st.next) then when = when .. "  |cff" .. T.muted .. ns.Events.ClockName():lower() .. "|r" end
-         where = where .. "\n" .. (req and T.Atlas(T.ATLAS.clock, 14) and (T.Atlas(T.ATLAS.clock, 14) .. " ") or "") .. "|cff" .. T.text .. label .. "|r" .. (when ~= "" and ("  " .. when) or "")
+         where = where .. (where ~= "" and "\n" or "") .. (req and T.Atlas(T.ATLAS.clock, 14) and (T.Atlas(T.ATLAS.clock, 14) .. " ") or "") .. "|cff" .. T.text .. label .. "|r" .. (when ~= "" and ("  " .. when) or "")
     end
     det.where:SetText(where)
     det.copyName:Show(); det.copyName:SetScript("OnClick", function() T.Copy(v.name) end)
@@ -424,9 +436,9 @@ function VendorsView:ShowVendor(v)
     end
     det.selected:ClearAllPoints(); det.selected:SetPoint("TOPLEFT", #steps > 0 and det.dir or det.line, "BOTTOMLEFT", 0, -14)
     -- a low window: the picture gets smaller, so two rows of the list stay in view
-    local top = 14 + det.name:GetStringHeight() + 4 + det.sub:GetStringHeight() + 10 + det.where:GetStringHeight() + 14
+    local top = 14 + det.name:GetStringHeight() + 4 + det.sub:GetStringHeight() + 7 + det.where:GetStringHeight() + (at and 6 + det.spot:GetStringHeight() or 0) + 10
         + (#steps > 0 and 8 + det.dirLabel:GetStringHeight() + 6 + det.dir:GetStringHeight() or 0) + 14
-    det.selected:SetDecor(self.previewEntry, DETAIL_W - 28, nil, det:GetHeight() - top - 12 - 24 - 2 * 48 - 52)
+    det.selected:SetDecor(self.previewEntry, DETAIL_W - 28, nil, det:GetHeight() - top - 12 - 24 - 2 * 48 - 52, v)
     local y = 0
     local missing = {}
     for i, entry in ipairs(v.items) do
@@ -508,7 +520,7 @@ function VendorsView:Refresh(query)
         local okEvent = not next(eventFilter) or (evLabel and eventFilter[evLabel])
         local okExp = not expPicked() or expIsOn(v.exp)
         local _, _, status = stats(v)
-        local okShow = show == nil or show == status
+        local okShow = T.StatusFits(show, status)
         -- each count follows the other filters
         if evLabel then
             local ev = evIndex[evLabel]

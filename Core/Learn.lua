@@ -16,6 +16,7 @@ local function entryForItem(itemID)
     return byItem[itemID]
 end
 function Learn.Reset() byItem = nil end
+Learn.EntryForItem = entryForItem -- only once the catalog is read
 
 local STANDINGS
 local function isStanding(s)

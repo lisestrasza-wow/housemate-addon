@@ -10,7 +10,7 @@ ns.Corrections = {
 }
 -- Zones that belong to one faction, for vendors whose own data says neutral.
 -- Player housing neighborhoods: Founder's Point is the Alliance neighborhood,
--- Razorwind Shores the Horde one (confirmed by Miriam in game, 19 Dec 2026).
+-- Razorwind Shores the Horde one (confirmed in game, 19 Dec 2026).
 ns.Corrections.zoneFaction = {
     ["Founder's Point"] = "Alliance",
     ["Razorwind Shores"] = "Horde",
@@ -19,7 +19,7 @@ ns.Corrections.zoneFaction = {
 ns.Corrections.nameAlias = {
     -- Catalog typo "Mangement"; the game's achievement name is spelled right.
     ["Prey: Anger Mangement (Nightmare)"] = "Prey: Anger Management (Nightmare)",
-    -- evidence: Decor Probe 0.7 /dprobe hdg, Lavädelrey-Stormrage, 19 Dec 2026, build 12.1.7.71586
+    -- evidence: Decor Probe 0.7 /dprobe hdg, 19 Dec 2026, build 12.1.7.71586
 }
 -- Neighborhood vendors that only come with one Endeavor (NeighborhoodInitiative
 -- ID and Blizzard's own title). Source: Wowhead's Player Housing Endeavors guide
@@ -177,7 +177,7 @@ ns.Corrections.achievementStart = {
 -- A price icon the catalog text gives without an ID -> the item it is.
 -- 897133 is Keepsake Corruption: a bag item from the weekly quest Cursed Keepsake
 -- (98204) that disappears at the weekly reset. Several currencies share the icon.
--- Source: Miriam in game, 2026-12-22; ItemSparse and Wowhead item 274481.
+-- Source: in game, 2026-12-22; ItemSparse and Wowhead item 274481.
 ns.Corrections.iconItem = { ["ABILITY_TITANKEEPER_CORRUPTIONDOT"] = 274481, ["897133"] = 274481 }
 -- Items that don't outlive the weekly reset: a saved count from before it is 0.
 ns.Corrections.weeklyItem = { [274481] = true }

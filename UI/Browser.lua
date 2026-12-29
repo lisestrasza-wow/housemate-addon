@@ -18,15 +18,24 @@ local frame, search, panel, scrollBox, scrollBar, side, sideContent, charDrop, s
 local gridArea, countText, filterBar
 local sortBy, status, query = "canGet", nil, ""
 local sortBefore -- your sort, while a search shows the best matches first
--- Catalog and Saved for Later are the same view. Each keeps its own filters and picked item.
-local views = { Catalog = {}, Later = { filters = {} } }
+-- Catalog, Saved for Later and Favorites are the same view. Each keeps its own filters and picked item.
+local views = { Catalog = {}, Later = { filters = {} }, Favorites = { filters = {} } }
 local viewKey = "Catalog"
-local laterBar -- the buttons above the Saved for Later tiles
+-- The tabs that show one of the player's lists (field = its name in App).
+local LISTS = {
+    Later = { field = "later", all = "All Saved", one = "saved", many = "saved", collected = true,
+        empty = "Nothing saved yet. In Catalog, click the bookmark on decor you want to get soon." },
+    Favorites = { field = "favorites", all = "All Favorites", one = "favorite", many = "favorites",
+        empty = "No favorites yet. In Catalog, click the heart on decor you like." },
+}
+-- The list on screen; nil in the Catalog.
+local function listNow() return LISTS[viewKey] and ns.App[LISTS[viewKey].field] end
+local listBar -- the buttons above the tiles of a list
 local picking  -- { [recordID] = true } while the player picks several to remove
 local asking   -- recordIDs waiting for "Remove 3 items?"
 local tagGroups, cols, tileW = {}, 5, 140
 -- Only Status starts open.
-local collapsed = { Currency = true, Faction = true, Expansion = true, Size = true, Theme = true, Style = true, Culture = true, profession = true, Source = true }
+local collapsed = { Currency = true, Faction = true, Expansion = true, Size = true, Patch = true, Theme = true, Style = true, Culture = true, profession = true, Source = true }
 
 ---------------------------------------------------------------------------
 -- Per-item facts
@@ -189,11 +198,11 @@ local function activeTagGroups()
     for _, g in ipairs(tagGroups) do
         if groupActive(g.groupName) then list[#list + 1] = Browser.filters[g.groupName] end
     end
-    return list, groupActive("source"), groupActive("prof"), groupActive("size"), groupActive("side"), groupActive("cost")
+    return list, groupActive("source"), groupActive("prof"), groupActive("size"), groupActive("side"), groupActive("cost"), groupActive("patch")
 end
 
 -- Returns true when the entry passes everything but Source, and true when it passes Source too.
-local function passesFilters(entry, groups, bySource, byProf, bySize, bySide, byCost)
+local function passesFilters(entry, groups, bySource, byProf, bySize, bySide, byCost, byPatch)
     local f = facts(entry)
     if query ~= "" then
         local hit = f.name:find(query, 1, true)
@@ -207,6 +216,7 @@ local function passesFilters(entry, groups, bySource, byProf, bySize, bySide, by
     end
     if bySide and not Browser.filters.side[f.side] then return false end
     if bySize and not Browser.filters.size[entry.info.size] then return false end
+    if byPatch and not Browser.filters.patch[ns.Patches.Of(entry.recordID) or 0] then return false end
     for _, picked in ipairs(groups) do
         local any = false
         for tagID in pairs(picked) do if f.tags[tagID] then any = true; break end end
@@ -231,7 +241,7 @@ end
 -- group it by rank (a whole number, lowest first). Same-rank items stay in name order.
 local RANK = { canNow = 1, close = 2, others = 3, cantYet = 4, collected = 5 }
 local function sortRank(entry)
-    if sortBy == "name" then return 1 end
+    if sortBy == "name" or sortBy == "nameDesc" then return 1 end
     if sortBy == "canGet" then return RANK[bucket(entry)] or 3 end
     if sortBy == "closest" then
         local b, p = bucket(entry)
@@ -239,6 +249,7 @@ local function sortRank(entry)
         if p and (b == "close" or b == "cantYet") then return 1000 - math.floor(p * 999) end
         return 2000
     end
+    if sortBy == "newest" then return ns.Patches.Of(entry.recordID) or 99 end -- 1 = the newest patch
     local f = facts(entry)
     if sortBy == "expansion" then
         local order, best = Browser.expansionOrder or {}, 99
@@ -268,17 +279,17 @@ end
 -- Source counts use the Status pick, so every number matches what you'd see.
 local function results()
     local counts = { collected = 0, canNow = 0, close = 0, cantYet = 0, others = 0, all = 0, source = {}, prof = {} }
-    local groups, bySource, byProf, bySize, bySide, byCost = activeTagGroups()
+    local groups, bySource, byProf, bySize, bySide, byCost, byPatch = activeTagGroups()
     local ranks, byRank = {}, {}
-    local only = viewKey == "Later" and ns.App.later
+    local only = listNow()
     for _, entry in ipairs(nameOrder()) do
         local pass, passSource
         if not only or only[entry.recordID] then
-            pass, passSource = passesFilters(entry, groups, bySource, byProf, bySize, bySide, byCost)
+            pass, passSource = passesFilters(entry, groups, bySource, byProf, bySize, bySide, byCost, byPatch)
         end
         if pass then
             local b = bucket(entry)
-            local wanted = not status or status == b
+            local wanted = T.StatusFits(status, b)
             if wanted then
                 local f = facts(entry)
                 for k in pairs(f.kinds) do counts.source[k] = (counts.source[k] or 0) + 1 end
@@ -300,6 +311,10 @@ local function results()
     table.sort(ranks)
     local list = {}
     for _, r in ipairs(ranks) do for _, e in ipairs(byRank[r]) do list[#list + 1] = e end end
+    if sortBy == "nameDesc" then
+        local n = #list
+        for i = 1, math.floor(n / 2) do list[i], list[n + 1 - i] = list[n + 1 - i], list[i] end
+    end
     return list, counts
 end
 
@@ -370,28 +385,27 @@ local function setupTile(tile)
     end
     -- faction-only decor: the faction icon, top-right
     tile.faction = tile:CreateTexture(nil, "OVERLAY"); tile.faction:SetSize(22, 22); tile.faction:SetPoint("TOPRIGHT", -8, -8)
-    -- Save for Later, top-left
-    tile.later = T.LaterMark(tile); tile.later:SetPoint("TOPLEFT", 8, -8)
-    local function laterTip(self)
-        if T.PopupOpen() then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(self.picking and (self.on and "Deselect" or "Select") or self.on and "Remove from Saved for Later" or "Save for Later", 1, 1, 1)
-        GameTooltip:Show()
+    -- Favorites and Save for Later, top-left
+    local function mark(art, x, toggle)
+        local m = T.Mark(tile, art); m:SetPoint("TOPLEFT", x, -8)
+        m:SetScript("OnEnter", function(self)
+            self.over = true; self:Paint()
+            tile:GetScript("OnEnter")(tile)
+            self:Tip()
+        end)
+        m:SetScript("OnLeave", function(self)
+            self.over = false; self:Paint()
+            tile:GetScript("OnLeave")(tile)
+        end)
+        m:SetScript("OnClick", function(self)
+            if not tile.entry then return end
+            if picking then Browser.Pick(tile.entry) else toggle(tile.entry.recordID) end
+            if self:IsShown() and self.over then self:Tip() end
+        end)
+        return m
     end
-    tile.later:SetScript("OnEnter", function(self)
-        self.over = true; self:Paint()
-        tile:GetScript("OnEnter")(tile)
-        laterTip(self)
-    end)
-    tile.later:SetScript("OnLeave", function(self)
-        self.over = false; self:Paint()
-        tile:GetScript("OnLeave")(tile)
-    end)
-    tile.later:SetScript("OnClick", function(self)
-        if not tile.entry then return end
-        if picking then Browser.Pick(tile.entry) else ns.App.ToggleLater(tile.entry.recordID) end
-        if self:IsShown() and self.over then laterTip(self) end
-    end)
+    tile.heart = mark("heart", 8, ns.App.ToggleFavorite)
+    tile.later = mark("later", 36, ns.App.ToggleLater)
     tile:SetScript("OnClick", function(self)
         if not self.entry then return end
         if picking then Browser.Pick(self.entry) end
@@ -413,12 +427,14 @@ local function setupTile(tile)
     end)
 end
 
--- The bookmark: decor you don't have yet, and collected decor that's still on the list.
-local function markLater(tile)
+-- The heart is on all decor; the bookmark on decor you don't have yet, and on collected decor
+-- that's still saved. While you pick several there's only a tick box.
+local function markTile(tile)
     local id = tile.entry.recordID
     local saved = ns.App.later and ns.App.later[id]
-    if picking then tile.later:Set(picking[id], true) else tile.later:Set(saved, false) end
-    tile.later:SetShown(picking ~= nil or saved ~= nil or owned(tile.entry.info) == 0)
+    if picking then tile.heart:Set(picking[id], true) else tile.heart:Set(ns.App.favorites and ns.App.favorites[id], false) end
+    tile.later:Set(saved, false)
+    tile.later:SetShown(not picking and (saved ~= nil or owned(tile.entry.info) == 0))
 end
 
 local function fillTile(tile, entry)
@@ -469,11 +485,10 @@ local function fillTile(tile, entry)
             if b == "close" and p then tile.bar:SetProgress(p); tile.bar:Show() end
         end
         tip = T.STATUS[b] and T.STATUS[b].label or ""
-        if b == "canNow" and a.who[1] then tip = tip .. ": " .. table.concat(a.who, ", ")
-        elseif detail and detail ~= "" then tip = tip .. ": " .. detail end
+        if b ~= "canNow" and detail and detail ~= "" then tip = tip .. ": " .. detail end
     end
     tile.tip = tip
-    markLater(tile)
+    markTile(tile)
     local sel = panel and panel.entry == entry
     local c = sel and T.accentRGB or TILE_BORDER
     T.Ring(tile, c)
@@ -541,8 +556,8 @@ end
 local staticCounts
 function Browser.ResetCounts() staticCounts = nil end -- also when the view or the saved list changes
 local function computeStatic()
-    staticCounts = { all = 0, owned = 0, cost = {}, side = {}, source = {}, prof = {}, size = {}, tags = {}, ownedSize = {}, ownedTags = {} }
-    local only = viewKey == "Later" and ns.App.later
+    staticCounts = { all = 0, owned = 0, cost = {}, side = {}, source = {}, prof = {}, size = {}, tags = {}, ownedSize = {}, ownedTags = {}, patch = {}, ownedPatch = {} }
+    local only = listNow()
     for _, entry in pairs(ns.Catalog.entries) do
       if not only or only[entry.recordID] then
         local f = facts(entry)
@@ -550,6 +565,8 @@ local function computeStatic()
         staticCounts.all = staticCounts.all + 1
         if isOwned then
             staticCounts.owned = staticCounts.owned + 1
+            local p2 = ns.Patches.Of(entry.recordID)
+            if p2 then staticCounts.ownedPatch[p2] = (staticCounts.ownedPatch[p2] or 0) + 1 end
             local s2 = entry.info.size
             if s2 then staticCounts.ownedSize[s2] = (staticCounts.ownedSize[s2] or 0) + 1 end
             for id in pairs(f.tags) do staticCounts.ownedTags[id] = (staticCounts.ownedTags[id] or 0) + 1 end
@@ -559,6 +576,8 @@ local function computeStatic()
         for p in pairs(f.profs) do staticCounts.prof[p] = (staticCounts.prof[p] or 0) + 1 end
         for k in pairs(f.cost) do staticCounts.cost[k] = (staticCounts.cost[k] or 0) + 1 end
         staticCounts.side[f.side] = (staticCounts.side[f.side] or 0) + 1
+        local p = ns.Patches.Of(entry.recordID)
+        if p then staticCounts.patch[p] = (staticCounts.patch[p] or 0) + 1 end
         local s = entry.info.size
         if s then staticCounts.size[s] = (staticCounts.size[s] or 0) + 1 end
         for id in pairs(f.tags) do staticCounts.tags[id] = (staticCounts.tags[id] or 0) + 1 end
@@ -566,24 +585,18 @@ local function computeStatic()
     end
 end
 
--- "Balance: 1,240", and who has it when that's more than one character.
+-- "Balance: 1,240" for the picked character, and true when that's nothing.
 local function heldText(kind, id)
-    local total, who = ns.App.Held(kind, id)
-    if not total then return nil end
-    local function show(v) return T.Number(kind == "money" and math.floor(v / 10000) or v) end -- the row already has the icon
-    local lines = {}
-    for i, w in ipairs(who or {}) do
-        if i > 10 then lines[i] = "and " .. (#who - 10) .. " more"; break end
-        lines[i] = w.name .. ": " .. show(w.value)
-    end
-    return "Balance: " .. show(total), total == 0, lines[1] and table.concat(lines, "\n") or nil
+    local n = ns.App.Held(kind, id)
+    if not n then return nil end
+    return "Balance: " .. T.Number(kind == "money" and math.floor(n / 10000) or n), n == 0 -- the row already has the icon
 end
 
 local function buildCurrency()
     local function row(key, kind, id, name, icon, atlas, indent)
-        local sub, none, who = heldText(kind, id)
+        local sub, none = heldText(kind, id)
         sidebar:Row({ text = name, count = staticCounts.cost[key] or 0, on = isOn("cost", key), indent = indent, atlas = atlas, tex = icon,
-            sub = sub, dim = none, tip = name, tipBody = who, onClick = function() toggle("cost", key) end })
+            sub = sub, dim = none, tip = name, onClick = function() toggle("cost", key) end })
     end
     row("gold", "money", nil, "Gold", nil, "coin-gold")
     local groups = {}
@@ -618,8 +631,9 @@ local function buildSide(counts)
 
     header("Status")
     local function pick(key) return function() status = key; Browser.Refresh() end end
-    sidebar:Row({ text = viewKey == "Later" and "All Saved" or "All Items", count = counts.all, on = status == nil, onClick = pick(nil) })
+    sidebar:Row({ text = LISTS[viewKey] and LISTS[viewKey].all or "All Items", count = counts.all, on = status == nil, onClick = pick(nil) })
     sidebar:Row({ text = "Collected", count = counts.collected, on = status == "collected", st = "collected", onClick = pick("collected") })
+    sidebar:Row({ text = "Uncollected", count = counts.all - counts.collected, on = status == "missing", st = "missing", onClick = pick("missing") })
     sidebar:Line()
     for _, s in ipairs(STATUS) do
         sidebar:Row({ text = s[2], count = counts[s[1]], on = status == s[1], st = s[1], onClick = pick(s[1]) })
@@ -686,7 +700,18 @@ local function buildSide(counts)
                 tip = t.tagName, tipBody = T.Number(have) .. " of " .. T.Number(total) .. " decor collected" })
         end
     end
-    local order = { "Expansion", "Size", "Theme", "Style", "Culture" }
+    -- the patch that added the decor, newest first
+    local function patchSection()
+        header("Patch", "Patch")
+        for i, name in ipairs(collapsed.Patch and {} or ns.Patches.NAMES) do
+            local have, total = staticCounts.ownedPatch[i] or 0, staticCounts.patch[i]
+            if total then
+                sidebar:Row({ text = name, owned = have, total = total, on = isOn("patch", i), onClick = function() toggle("patch", i) end,
+                    tip = "Added in " .. name, tipBody = T.Number(have) .. " of " .. T.Number(total) .. " decor collected" })
+            end
+        end
+    end
+    local order = { "Expansion", "Patch", "Size", "Theme", "Style", "Culture" }
     local done = {}
     for _, name in ipairs(order) do
         if name == "Size" then
@@ -701,6 +726,8 @@ local function buildSide(counts)
                 end
             end
             done.Size = true
+        elseif name == "Patch" then
+            patchSection()
         else
             for _, g in ipairs(tagGroups) do if g.groupName == name then tagSection(g); done[name] = true end end
         end
@@ -712,7 +739,9 @@ end
 ---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
-local SORTS = { { "canGet", "Can Get Now First" }, { "closest", "Closest to Getting" }, { "name", "Name A–Z" }, { "expansion", "Expansion" }, { "best", "Best Match" } }
+-- in alphabetical order
+local SORTS = { { "best", "Best Match" }, { "canGet", "Can Get Now First" }, { "closest", "Closest to Getting" }, { "expansion", "Expansion" },
+    { "name", "Name A–Z" }, { "nameDesc", "Name Z–A" }, { "newest", "Newest First" } }
 
 local function saveWindow()
     local w = ns.App.window
@@ -724,7 +753,7 @@ end
 
 local function layout()
     local panelW = ns.ItemPanel.WIDTH
-    local barH = viewKey == "Later" and 40 or 0
+    local barH = LISTS[viewKey] and 40 or 0
     local chipsH = barH
     if filterBar then
         filterBar:ClearAllPoints()
@@ -757,6 +786,7 @@ function Browser.BuildFilterChips()
     end
     for p in pairs(Browser.filters.prof or {}) do picks[#picks + 1] = { text = p, prof = p, off = function() Browser.filters.prof[p] = nil end } end
     for s in pairs(Browser.filters.size or {}) do picks[#picks + 1] = { text = T.SIZE and T.SIZE[s] or tostring(s), icon = T.TagIcon(s), off = function() Browser.filters.size[s] = nil end } end
+    for p in pairs(Browser.filters.patch or {}) do picks[#picks + 1] = { text = "Patch " .. ns.Patches.NAMES[p], off = function() Browser.filters.patch[p] = nil end } end
     for _, g in ipairs(tagGroups) do
         for id in pairs(Browser.filters[g.groupName] or {}) do
             local name
@@ -771,15 +801,15 @@ function Browser.BuildFilterChips()
 end
 
 ---------------------------------------------------------------------------
--- Saved for Later: remove one with its bookmark, or several from this bar
+-- Saved for Later and Favorites: remove one with its bookmark or heart, or several from this bar
 ---------------------------------------------------------------------------
 local function items(n) return T.Number(n) .. (n == 1 and " item" or " items") end
 
--- Saved decor you have by now, whatever the filters show.
+-- How much is on the list, and which of it you have by now, whatever the filters show.
 local function savedNow()
-    local all, collected = 0, {}
+    local list, all, collected = listNow() or {}, 0, {}
     for _, e in pairs(ns.Catalog.entries) do
-        if ns.App.later[e.recordID] then
+        if list[e.recordID] then
             all = all + 1
             if owned(e.info) > 0 then collected[#collected + 1] = e.recordID end
         end
@@ -795,7 +825,7 @@ function Browser.Pick(entry)
     Browser.Marks()
 end
 
-local function buildLaterBar()
+local function buildListBar()
     local bar = CreateFrame("Frame", nil, gridArea)
     bar:SetHeight(28)
     bar:SetPoint("TOPLEFT", 12, -10); bar:SetPoint("TOPRIGHT", -30, -10)
@@ -818,16 +848,17 @@ local function buildLaterBar()
         redraw()
     end)
     button("cancel", function() stopPicking(); redraw() end)
-    button("yes", function() local ids = asking; stopPicking(); ns.App.RemoveFromLater(ids) end, "danger")
+    button("yes", function() local ids = asking; stopPicking(); ns.App.RemoveFrom(LISTS[viewKey].field, ids) end, "danger")
     button("no", function() asking = nil; redraw() end)
-    laterBar = bar
+    listBar = bar
 end
 
 -- What the bar says now: the two ways to remove, the picks, or the question.
-local function updateLaterBar()
-    if viewKey ~= "Later" then if laterBar then laterBar:Hide() end; return end
-    if not laterBar then buildLaterBar() end
-    local bar, all, collected = laterBar, savedNow()
+local function updateListBar()
+    local what = LISTS[viewKey]
+    if not what then if listBar then listBar:Hide() end; return end
+    if not listBar then buildListBar() end
+    local bar, all, collected = listBar, savedNow()
     bar.all = all
     for _, b in pairs(bar.buttons) do b:Hide() end
     local right
@@ -849,27 +880,27 @@ local function updateLaterBar()
         bar.text:SetText(n == 0 and "Pick items" or T.Number(n) .. " selected")
         show("cancel", "Cancel"); show("remove", n > 0 and "Remove (" .. T.Number(n) .. ")" or "Remove", n > 0); show("all", "Select All")
     else
-        bar.text:SetText(T.Number(all) .. " saved")
-        show("collected", #collected > 0 and "Remove Collected (" .. T.Number(#collected) .. ")" or "Remove Collected", #collected > 0)
+        bar.text:SetText(T.Number(all) .. " " .. (all == 1 and what.one or what.many))
+        if what.collected then show("collected", #collected > 0 and "Remove Collected (" .. T.Number(#collected) .. ")" or "Remove Collected", #collected > 0) end
         show("select", "Select", all > 0)
     end
     bar.text:SetPoint("RIGHT", right, "LEFT", -10, 0)
     bar:Show()
 end
 
--- Only the bookmarks (or tick boxes) and the bar: the tiles and their models stay as they are.
+-- Only the hearts and bookmarks (or tick boxes) and the bar: the tiles and their models stay as they are.
 function Browser.Marks()
     if not (frame and frame:IsShown()) then return end
     scrollBox:ForEachFrame(function(row)
-        for _, tile in ipairs(row.tiles or {}) do if tile:IsShown() and tile.entry then markLater(tile) end end
+        for _, tile in ipairs(row.tiles or {}) do if tile:IsShown() and tile.entry then markTile(tile) end end
     end)
-    updateLaterBar()
+    updateListBar()
 end
 
--- Something was saved or removed.
-function Browser.LaterChanged()
-    if viewKey == "Later" or Browser.CurrentTab() ~= "Catalog" then
-        if viewKey == "Later" then Browser.ResetCounts() end
+-- Something was added to a list or removed.
+function Browser.ListChanged()
+    if Browser.CurrentTab() ~= "Catalog" then
+        if LISTS[viewKey] then Browser.ResetCounts() end
         Browser.Refresh()
     else
         Browser.Marks()
@@ -877,7 +908,7 @@ function Browser.LaterChanged()
     end
 end
 
--- Switch between the two sets of filters and picks.
+-- Switch between the sets of filters and picks.
 local function useView(key)
     if key == viewKey then return end
     local from, to = views[viewKey], views[key]
@@ -902,27 +933,17 @@ end
 
 local function setFor(key)
     ns.App.forKey = key
-    if ns.App.saved then ns.App.saved.forKey = key end
     ns.App.RequestRefresh()
 end
 
-local function charLabel()
-    local k = ns.App.forKey
-    if k ~= "warband" then
-        for _, c in ipairs(ns.App.Characters()) do
-            if c.key == k then return (T.Atlas(T.ATLAS[c.faction or ""] or "", 14) or "") .. " " .. (c.name or "") end
-        end
-        ns.App.forKey = "warband"
-    end
-    return "All Characters"
+local function charText(c)
+    return (T.Atlas(T.ATLAS[c.faction or ""] or "", 14) or "") .. " " .. (c.name or "")
 end
 
--- Everyone at once, then each character with its faction.
+-- Each character with its faction, the one you're playing first.
 local function charItems()
-    local items = { { key = "warband", text = "All Characters" } }
-    for _, c in ipairs(ns.App.Characters()) do
-        items[#items + 1] = { key = c.key, text = (T.Atlas(T.ATLAS[c.faction or ""] or "", 14) or "") .. " " .. (c.name or "") .. (c.isMe and " (You)" or "") }
-    end
+    local items = {}
+    for i, c in ipairs(ns.App.Characters()) do items[i] = { key = c.key, text = charText(c) } end
     return items
 end
 local function sortItems()
@@ -932,8 +953,9 @@ local function sortItems()
 end
 -- What the two dropdowns in the title bar say.
 local function labelDrops()
-    charDrop:SetText(charLabel())
-    charDrop.selected = ns.App.forKey
+    local c = ns.App.Picked()
+    charDrop:SetText(c and charText(c) or "")
+    charDrop.selected = c and c.key
     for _, s in ipairs(SORTS) do if s[1] == sortBy then sortDrop:SetText(s[2]) end end
     sortDrop.selected = sortBy
 end
@@ -1007,6 +1029,7 @@ local function build()
             { key = "Vendors", text = "Vendors", icon = T.MEDIA .. "tab_vendors" },
             { key = "Reputation", text = "Reputation", icon = T.MEDIA .. "tab_rep" },
             { key = "Later", text = "Saved for Later", icon = T.MEDIA .. "tab_later" },
+            { key = "Favorites", text = "Favorites", icon = T.MEDIA .. "tab_favorites" },
         },
     })
     tabs:SetPoint("TOPLEFT", frame, "TOPLEFT", EDGE, -(HEADER_H + 10)); tabs:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -EDGE, -(HEADER_H + 10))
@@ -1092,8 +1115,8 @@ local currentTab = "Catalog"
 function Browser.CurrentTab() return currentTab end
 function Browser.SetTab(name)
     currentTab = name
-    local catalog = name == "Catalog" or name == "Later"
-    useView(name == "Later" and "Later" or "Catalog")
+    local catalog = name == "Catalog" or LISTS[name] ~= nil
+    useView(LISTS[name] and name or "Catalog")
     side:SetShown(catalog); gridArea:SetShown(catalog); panel.frame:SetShown(catalog)
     if Browser.sideLine then Browser.sideLine:SetShown(catalog) end
     sortDrop:SetShown(catalog)
@@ -1135,7 +1158,7 @@ function Browser.Refresh()
     end
     labelDrops()
     local list, counts = results()
-    if viewKey == "Later" then
+    if LISTS[viewKey] then
         if picking then -- never remove something the filters hide
             local shown = {}
             for _, e in ipairs(list) do shown[e.recordID] = picking[e.recordID] end
@@ -1143,20 +1166,20 @@ function Browser.Refresh()
         end
         if not panel.entry and list[1] then panel.entry = list[1] end
     end
-    updateLaterBar()
-    if laterBar then laterBar.list = list end
+    updateListBar()
+    if listBar then listBar.list = list end
     buildSide(counts)
     local hadH = filterBar:IsShown() and filterBar:GetHeight() or 0
     Browser.BuildFilterChips()
     local newH = filterBar:IsShown() and filterBar:GetHeight() or 0
     if hadH ~= newH or Browser.laidOut ~= viewKey then Browser.laidOut = viewKey; layout() end
     if #list == 0 then
-        say(viewKey == "Later" and not next(ns.App.later) and "Nothing saved yet. In Catalog, click the bookmark on decor you want to get soon."
+        say(LISTS[viewKey] and not next(listNow()) and LISTS[viewKey].empty
             or "Nothing matches these filters.")
     end
-    -- Saved for Later says how many above the tiles; this only adds what a filter leaves
-    local total = viewKey == "Later" and laterBar.all or counts.all
-    countText:SetText(viewKey == "Later" and #list == total and "" or string.format("Showing %s of %s", T.Number(#list), T.Number(total)))
+    -- a list says how many above the tiles; this only adds what a filter leaves
+    local total = LISTS[viewKey] and listBar.all or counts.all
+    countText:SetText(LISTS[viewKey] and #list == total and "" or string.format("Showing %s of %s", T.Number(#list), T.Number(total)))
     local rows = {}
     for i = 1, #list, cols do
         local items = {}
@@ -1185,7 +1208,7 @@ function Browser.Reveal(entry)
     useView("Catalog")
     -- only clear the filters when they would hide it
     local pass, passSource = passesFilters(entry, activeTagGroups())
-    if not (pass and passSource and (not status or bucket(entry) == status)) then
+    if not (pass and passSource and T.StatusFits(status, (bucket(entry)))) then
         status = nil
         for k in pairs(Browser.filters) do Browser.filters[k] = {} end
         if search and search:GetText() ~= "" then search:SetText("") end

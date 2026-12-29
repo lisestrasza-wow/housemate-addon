@@ -18,7 +18,7 @@
 --     client build 12.1.7, via wago.tools.
 --   * Housing Decor Guide by Vamoose (MIT License, see LICENSES/HousingDecorGuide.txt),
 --     HDGR_ItemAugment: quest and achievement IDs and reputation gates. Copyright (c) 2026 Vamoose.
---   * Quest titles confirmed by the game (Blizzard API) in Miriam's scan.
+--   * Quest titles confirmed by the game (Blizzard API) in a game scan.
 --   * Endeavor vendors matched to endeavors by their decor theme and Wowhead's
 --     Neighborhood Endeavors guide (Griftah = Knock-off Amani), researched 2026-12-21.
 local _, ns = ...

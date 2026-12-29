@@ -15,13 +15,14 @@ local Mix = lib.Mix
 
 -- Status colors, for text and icons.
 Theme.palettes = {
-    default = { good = "6FDCA2", warn = "F0C46A", info = "8FC1F5", restrict = "F08A8A", other = "6CB8F0" },
-    redgreen = { good = "8FDBDD", warn = "F4C584", info = "A9C5FA", restrict = "F2CEFF" },
-    blueyellow = { good = "80DFA3", warn = "EFA3A3", info = "F2CEFF", restrict = "FFCF9A" },
-    contrast = { good = "FFFFFF", warn = "FFFFFF", info = "FFFFFF", restrict = "FFFFFF" },
+    default = { good = "6FDCA2", warn = "F0C46A", info = "8FC1F5", restrict = "F08A8A", other = "6CB8F0", missing = "F2A0DC" },
+    redgreen = { good = "8FDBDD", warn = "F4C584", info = "A9C5FA", restrict = "F2CEFF", missing = "E9E4EE" },
+    blueyellow = { good = "80DFA3", warn = "EFA3A3", info = "F2CEFF", restrict = "FFCF9A", missing = "E9E4EE" },
+    contrast = { good = "FFFFFF", warn = "FFFFFF", info = "FFFFFF", restrict = "FFFFFF", missing = "FFFFFF" },
 }
 Theme.palette = Theme.palettes.default
 Theme.onPanel = {} -- the same colors, moved until they can be read on the theme's own surfaces
+Theme.onActive = {} -- ... and on a selected row
 
 -- These tables keep their identity and only their numbers change, so a frame that
 -- was painted with one can be painted again after a change of theme.
@@ -93,7 +94,10 @@ local function readColors()
     Theme.buttonText, Theme.activeText = hexOf(c.controlText), hexOf(c.activeText)
     for kind, hex in pairs(Theme.palette) do
         Theme.onPanel[kind] = hexOf(fit(lib.Hex(hex), surfaces, 4.5))
+        Theme.onActive[kind] = hexOf(fit(lib.Hex(hex), { c.active }, 3))
     end
+    -- Uncollected sits in the side menu, on the window itself, and on a chip
+    Theme.onPanel.missing = hexOf(fit(lib.Hex(Theme.palette.missing), { c.window, c.control, Theme.card, Theme.well, Theme.cardHover }, 4.5))
     qualityHex = {}
 end
 
@@ -464,6 +468,12 @@ end
 
 -- The banner above each expansion's cards (Vendors, Reputation): logo, name, count, and its decor (a Tally).
 Theme.EXP_BANNER_H = 44
+-- Where a zone is, the same words in every tab: "Location: Blasted Lands, Eastern Kingdoms".
+function Theme.ZoneText(zone)
+    if not zone or zone == "" then return "" end
+    local on = ns.Directions and ns.Directions.Continent(zone)
+    return "Location: " .. zone .. (on and (", " .. on) or "")
+end
 -- A zone in a list, one step below the expansion banner: its name over a quiet line, with room above it.
 Theme.ZONE_H = 46
 function Theme.ZoneHeader(row, name)
@@ -475,7 +485,7 @@ function Theme.ZoneHeader(row, name)
         z.line = Theme.Divider(z); z.line:SetPoint("BOTTOMLEFT", 0, 9); z.line:SetPoint("BOTTOMRIGHT", 0, 9)
         row.zone = z
     end
-    z.name:SetText(Theme.Heading("zone", name))
+    z.name:SetText(Theme.Heading("zone", Theme.ZoneText(name)))
     z:Show()
 end
 
@@ -555,19 +565,25 @@ function Theme.Copy(text)
     f.box:SetFocus(); f.box:HighlightText()
 end
 -- A small "Copy" button.
-function Theme.CopyButton(parent)
-    return look:CreateButton(parent, { text = "Copy", width = 48, height = 20 })
+function Theme.CopyButton(parent, words, width)
+    return look:CreateButton(parent, { text = words or "Copy", width = width or 48, height = 20 })
 end
 
 -- One set of status words, colors and icons for every tab (Catalog, Vendors, Reputation).
 Theme.STATUS_ORDER = { "canNow", "close", "cantYet", "others" }
 Theme.STATUS = {
     collected = { label = "Collected", color = "good", atlas = "common-icon-checkmark" },
+    missing = { label = "Uncollected", color = "missing" }, -- a filter only: the four statuses below together
     canNow = { label = "Can Get Now", color = "good" },
     close = { label = "Close", color = "warn" },
     cantYet = { label = "Can't Get Yet", color = "restrict", atlas = "activities-icon-lock" },
     others = { label = "Others", color = "other" },
 }
+
+-- Does something with this status belong under the Status row picked (nil = all)?
+function Theme.StatusFits(pick, status)
+    return pick == nil or pick == status or (pick == "missing" and status ~= "collected")
+end
 
 -- One rule for every count, bar and percent: green when complete, yellow from half, red
 -- below. Always next to the numbers.
@@ -657,7 +673,7 @@ end
 
 -- Status icons (Housemate's own, white, tinted with the status color).
 Theme.STATUS_ICON = {
-    collected = MEDIA .. "st_collected", canNow = MEDIA .. "st_cannow", close = MEDIA .. "st_close",
+    collected = MEDIA .. "st_collected", missing = MEDIA .. "st_missing", canNow = MEDIA .. "st_cannow", close = MEDIA .. "st_close",
     cantYet = MEDIA .. "st_cantyet", others = MEDIA .. "st_others",
 }
 -- plain: the icon sits on the window itself, not on a dark pill or a selected row.
@@ -666,13 +682,13 @@ function Theme.SetStatusIcon(tex, key, onActive)
     local path, s = Theme.STATUS_ICON[key], Theme.STATUS[key]
     if not (path and s) then tex:Hide(); return false end
     tex:SetTexture(path); tex:SetTexCoord(0, 1, 0, 1)
-    tex:SetVertexColor((onActive and Theme.RGB or Theme.TextRGB)(s.color)); tex:Show()
+    tex:SetVertexColor(Theme.RGB((onActive and Theme.onActive or Theme.onPanel)[s.color] or s.color)); tex:Show()
     return true
 end
 
--- The Save for Later button of a decor tile: a bookmark, filled when saved.
--- While you pick several, the same corner is a tick box.
-function Theme.LaterMark(parent)
+-- A small button that puts decor on a list: art = "later" (bookmark) or "heart" (Favorites), filled when it's on it.
+-- While you pick several, the corner of a tile is a tick box.
+function Theme.Mark(parent, art)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(24, 24)
     Theme.Flat(b, Theme.well, Theme.line)
@@ -681,12 +697,35 @@ function Theme.LaterMark(parent)
         if self.picking then
             self.tex:SetTexture(Theme.STATUS_ICON.collected); self.tex:SetShown(self.on)
         else
-            self.tex:SetTexture(Theme.MEDIA .. (self.on and "later_on" or "later_off")); self.tex:Show()
+            self.tex:SetTexture(Theme.MEDIA .. art .. (self.on and "_on" or "_off")); self.tex:Show()
         end
         self.tex:SetVertexColor(Theme.RGB(self.on and Theme.accent or Theme.text))
         self:SetAlpha((self.on or self.over or self.picking) and 1 or 0.45)
     end
+    -- the words when the mouse is over it, for what a click does now
+    function b:Tip()
+        if Theme.PopupOpen() then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.picking and (self.on and "Deselect" or "Select")
+            or art == "heart" and (self.on and "Remove from Favorites" or "Add to Favorites")
+            or self.on and "Remove from Saved for Later" or "Save for Later", 1, 1, 1)
+        GameTooltip:Show()
+    end
     function b:Set(on, picking) self.on, self.picking = on and true or false, picking and true or false; self:Paint() end
+    return b
+end
+
+-- The heart beside a decor name in the details, the same in every tab.
+function Theme.NameHeart(parent)
+    local b = Theme.Mark(parent, "heart")
+    b:SetSize(22, 22); b.tex:SetSize(14, 14)
+    function b:SetDecor(entry) self.id = entry.recordID; self:Set(ns.App.favorites and ns.App.favorites[self.id]); self:Show() end
+    b:SetScript("OnEnter", function(self) self.over = true; self:Paint(); self:Tip() end)
+    b:SetScript("OnLeave", function(self) self.over = false; self:Paint(); GameTooltip:Hide() end)
+    b:SetScript("OnClick", function(self)
+        ns.App.ToggleFavorite(self.id)
+        if self:IsShown() and self.over then self:Tip() end
+    end)
     return b
 end
 
@@ -704,7 +743,7 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
             c = look:CreateButton(bar, { height = 24, tooltip = "Remove Filter" })
             c.label:SetFont(STANDARD_TEXT_FONT, 12, "")
             c.label:SetJustifyH("LEFT")
-            c.mark = c:CreateTexture(nil, "OVERLAY"); c.mark:SetPoint("LEFT", 8, 0)
+            c.pic = c:CreateTexture(nil, "OVERLAY"); c.pic:SetPoint("LEFT", 8, 0) -- not "mark": LiseUI tints that one like the text
             c.x = c:CreateTexture(nil, "OVERLAY"); c.x:SetSize(10, 10); c.x:SetPoint("RIGHT", -8, 0)
             c.x:SetTexture(lib.media .. "Close")
             Theme.OnTheme(function() c.x:SetVertexColor(Theme.RGB(Theme.buttonText)) end)
@@ -724,7 +763,7 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
     end
     for i, p in ipairs(picks) do
         local c = chip(i)
-        local icon, iw = c.mark, 0
+        local icon, iw = c.pic, 0
         icon:SetSize(14, 14); icon:SetTexCoord(0, 1, 0, 1); icon:SetVertexColor(1, 1, 1)
         if p.icon then p.atlas, p.tex, p.art = p.icon.atlas, p.icon.tex, p.icon.art end
         if p.st and Theme.SetStatusIcon(icon, p.st) then iw = 19

@@ -179,12 +179,12 @@ local function leftText(g, c, have, nxt)
     end
 end
 
--- Characters to consider: the one picked at the top, or all. An Alliance or
--- Horde reputation only counts that faction's characters.
-local function chars(g)
+-- Characters to consider: the one picked at the top, or all of them. An Alliance
+-- or Horde reputation only counts that faction's characters.
+local function chars(g, all)
     local list = {}
-    for _, c in ipairs(ns.App.Characters()) do
-        if (ns.App.forKey == "warband" or ns.App.forKey == c.key) and (g.side == "Neutral" or c.faction == g.side) then list[#list + 1] = c end
+    for _, c in ipairs(all and ns.App.Characters() or { ns.App.Picked() }) do
+        if g.side == "Neutral" or c.faction == g.side then list[#list + 1] = c end
     end
     return list
 end
@@ -243,7 +243,7 @@ local function stillNeeds(g)
     local out, seen = {}, {}
     local function add(w) if w and w ~= "" and not seen[w] then seen[w] = true; out[#out + 1] = w end end
     for _, it in ipairs(g.items) do
-        local res = ns.Browser.Owned(it.entry.info) == 0 and ns.App.Result(it.entry)
+        local res = ns.Browser.Owned(it.entry.info) == 0 and ns.App.Answer(it.entry).res
         local e = res and res.best
         if e and res.verdict ~= "canGet" then
             local n = #out
@@ -269,7 +269,7 @@ local ICON = { [47] = 255138, [54] = 255139, [68] = 255143, [69] = 255141, [72] 
     [1280] = 237204, [1283] = 134210, [1345] = 645218, [1515] = 1042646, [1708] = 1043559, [1710] = 1042739, [1731] = 1048727,
     [1828] = 1394954, [1859] = 1394956, [1883] = 1394953, [2103] = 2032601, [2156] = 2032597, [2157] = 2032593, [2160] = 2032595,
     [2162] = 2032596, [2165] = 1708497, [2391] = 2909316, [2669] = 6383452, [2671] = 6323360, [2673] = 6323357, [2675] = 6323358,
-    [2677] = 6323359, [2711] = 1362365, [2712] = 7290541, [2713] = 7639549, [2714] = 1362369, [2766] = 666624, [2770] = 2015861 }
+    [2677] = 6323359, [2711] = 1362365, [2712] = 7290541, [2713] = 7639549, [2714] = 1362369, [2766] = 135906, [2770] = 2015861 }
 -- A tabard is mostly cloth: show the whole design on it, centered, with a small margin.
 -- { center x, center y, half the side } on a 64 grid, measured on each icon.
 local TABARD = {
@@ -278,7 +278,45 @@ local TABARD = {
     [1710] = { 40.5, 33, 15 }, [1731] = { 41, 27.5, 15 }, [2669] = { 37, 32, 20.5 }, [2671] = { 36, 32.5, 25 }, [2673] = { 36, 32, 23.5 },
     [2675] = { 36.5, 31, 21 }, [2677] = { 36.5, 31, 22.5 }, [2712] = { 25.5, 38.5, 17.5 }, [2713] = { 25.5, 38.5, 17.5 }, [2770] = { 32, 33, 25 } }
 for _, id in ipairs({ 47, 54, 68, 69, 72, 76, 81, 530, 911, 930 }) do TABARD[id] = { 32, 32, 27.5 } end
+-- The same designs, sharp: the art the game paints on a character's tabard, 4 to 8 times as large as the icons.
+-- One file for the chest and one for the waist, each with the left half of the front (the game mirrors it).
+-- { chest file, waist file, half the width, center y, half the height } with the whole front 32 wide and 24 high.
+local WORN = {
+    [47] = { 254235, 254203, 10, 16, 8 }, [54] = { 254245, 254213, 12.5, 15.3, 8.7 }, [68] = { 254251, 254219, 7.5, 14.2, 6 }, [69] = { 254243, 254211, 10, 17, 6.9 },
+    [72] = { 254237, 254205, 10.7, 14.7, 7 }, [76] = { 254247, 254215, 9.5, 16.6, 7.3 }, [81] = { 254249, 254217, 10, 15.8, 7.3 }, [530] = { 254241, 254209, 12.3, 16.3, 7.7 },
+    [911] = { 254253, 254221, 9.2, 16.5, 7.4 }, [922] = { 4898554, 4898553, 8.2, 16.1, 7.4 }, [930] = { 254239, 254207, 9, 16.4, 7.6 }, [1134] = { 329439, 329437, 7, 14.9, 6.9 },
+    [1135] = { 456619, 456593, 10.5, 15, 5.8 }, [1158] = { 456611, 468064, 11, 16.2, 7 }, [1171] = { 456621, 456595, 9.2, 15.3, 6.2 }, [1172] = { 456615, 456589, 10.5, 15.2, 6 },
+    [1173] = { 456617, 456591, 10.4, 14.7, 5.8 }, [1174] = { 456613, 456587, 10.3, 16, 6.6 }, [1515] = { 1041774, 1041775, 10.3, 14.2, 9 }, [1708] = { 1043563, 1043561, 8, 14.4, 8.6 },
+    [1710] = { 1042738, 1042736, 8.9, 13.7, 5.6 }, [1731] = { 1060432, 1060427, 7.6, 12.5, 5 }, [2671] = { 6323356, 6323352, 11.2, 14.9, 9.1 }, [2673] = { 6323353, 6323349, 11, 14.8, 9.2 },
+    [2675] = { 6323354, 6323350, 10.2, 15, 8 }, [2677] = { 6323355, 6323351, 10.6, 15, 9 }, [2712] = { 7290540, 7290539, 8.2, 16.1, 7.4 }, [2713] = { 6758225, 6758224, 8.2, 16.1, 7.4 },
+    [2770] = { 2015914, 2015913, 11, 15.5, 8.4 } }
+local CHEST = 16 -- of those 24, the chest; the waist is the rest
+local function wornTabard(tex, w)
+    local p = tex.worn
+    if not p then
+        if not w then return end
+        p = {}; tex.worn = p
+        for i = 1, 4 do p[i] = tex:GetParent():CreateTexture(nil, "ARTWORK", nil, 1) end -- over the icon: chest left and right, waist left and right
+    end
+    for i = 1, 4 do p[i]:SetShown(w ~= nil) end
+    if not w then return end
+    local size = tex:GetWidth()
+    local side, top, bottom = w[3] / 32, w[4] - w[5], w[4] + w[5]
+    local cut = size * (CHEST - top) / (bottom - top) -- where the chest ends and the waist begins
+    for i = 1, 4 do
+        local t, right, waist = p[i], i % 2 == 0, i > 2
+        t:SetTexture(w[waist and 2 or 1], nil, nil, "TRILINEAR")
+        local from, to = top / CHEST, 1
+        if waist then from, to = 0, (bottom - CHEST) / (24 - CHEST) end
+        t:SetTexCoord(right and 0 or side, right and side or 0, from, to)
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", tex, "TOPLEFT", right and size / 2 or 0, waist and -cut or 0)
+        t:SetSize(size / 2, waist and size - cut or cut)
+    end
+end
 local function setEmblem(tex, g)
+    tex:SetTexCoord(0, 1, 0, 1) -- the same picture frame may have shown a cropped tabard
+    wornTabard(tex, not g.majorID and WORN[g.factionID or 0] or nil)
     if g.majorID then
         local ok, d = pcall(function() return C_MajorFactions.GetMajorFactionData(g.majorID) end)
         local kits = { ok and d and d.textureKit or "", KIT[g.majorID] or "" }
@@ -290,7 +328,7 @@ local function setEmblem(tex, g)
     local icon = ICON[g.factionID or 0]
     T.SetArt(tex, icon or (T.MEDIA .. "tab_rep"))
     if icon then
-        local c = icon == 666624 and 0.14 or 0.07 -- the fist has a wide empty edge
+        local c = 0.07
         local t = TABARD[g.factionID or 0]
         if t then tex:SetTexCoord((t[1] - t[3]) / 64, (t[1] + t[3]) / 64, (t[2] - t[3]) / 64, (t[2] + t[3]) / 64)
         else tex:SetTexCoord(c, 1 - c, c, 1 - c) end
@@ -550,6 +588,7 @@ function RepView:BuildSide(counts, exps)
     side:Header("Status")
     side:Row({ text = "All Factions", count = counts.all, on = show == nil, onClick = status(nil) })
     side:Row({ text = "Collected", count = counts.collected, on = show == "collected", st = "collected", onClick = status("collected") })
+    side:Row({ text = "Uncollected", count = counts.all - counts.collected, on = show == "missing", st = "missing", onClick = status("missing") })
     side:Line()
     for _, k in ipairs(T.STATUS_ORDER) do
         side:Row({ text = T.STATUS[k].label, count = counts[k], on = show == k, st = k, onClick = status(k) })
@@ -627,7 +666,7 @@ function RepView:ShowFaction(g)
     end
     if not g then
         det.selected:Hide(); det.by:SetText(""); det.later:Hide(); det.vendor:Hide(); det.pin:Hide()
-        det.emblem:Hide(); det.name:SetText("Pick a faction"); det.sub:SetText(""); det.prog:SetText(""); det.line:Hide()
+        det.emblem:Hide(); wornTabard(det.emblem); det.name:SetText("Pick a faction"); det.sub:SetText(""); det.prog:SetText(""); det.line:Hide()
         content:SetHeight(y)
         return
     end
@@ -729,13 +768,13 @@ function RepView:ShowFaction(g)
     local picked
     for _, it in ipairs(g.items) do if it.entry == self.previewEntry then picked = it end end
     det.selected:ClearAllPoints(); det.selected:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
-    y = y + det.selected:SetDecor(picked.entry, W, picked.levelText)
+    y = y + det.selected:SetDecor(picked.entry, W, picked.levelText, nil, picked.offer and picked.offer.kind == "vendor" and { name = picked.offer.name } or nil)
     det.previewBottom = y
     y = y + 14
     -- progress: one bar when the warband shares it, else one per character
     text(T.Heading("progress", g.warband and "Progress · Shared by Your Warband" or "Progress by Character"), "HousemateBold", T.label)
     local list = {}
-    for _, c in ipairs(g.warband and { ns.App.Characters()[1] } or chars(g)) do
+    for _, c in ipairs(g.warband and { ns.App.Characters()[1] } or chars(g, true)) do
         local have, frac = standingFor(g, c)
         if have then list[#list + 1] = { c = c, have = have, frac = frac } end
     end
@@ -778,10 +817,9 @@ function RepView:ShowFaction(g)
     end
     for _, row in ipairs(list) do if row.bar then row.bar:SetWidth(math.max(40, W - 98 - valueW - 14)) end end
     if not any then text(noStanding(g), "HousemateSmall", T.muted) end
-    -- decor is still locked for the character you're playing: another one may have the standing
+    -- decor is still locked for the picked character: another one may have the standing
     if g.charSpecific then
-        local mine
-        for _, c in ipairs(ns.App.Characters()) do if c.isMe then mine = standingFor(g, c) end end
+        local mine = standingFor(g, ns.App.Picked())
         for _, it in ipairs(g.items) do
             if ns.Browser.Owned(it.entry.info) == 0 and it.level > (mine or 0) then
                 text(T.ICON.warn .. " " .. T.CHECK_ALTS, "HousemateSmall", "warn"); break
@@ -798,7 +836,7 @@ function RepView:ShowFaction(g)
         local face, y0 = acquire(det, "face", function() return T.Portrait(content, 40) end), y
         face:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y0); face:SetVendor(picked.offer.name, zone)
         text(picked.offer.name, nil, nil, 50)
-        text(zone .. (picked.offer.faction and (" · " .. picked.offer.faction) or ""), "HousemateSmall", T.muted, 50)
+        text(T.ZoneText(zone) .. (picked.offer.faction and (((zone ~= "") and " · " or "") .. picked.offer.faction) or ""), "HousemateSmall", T.muted, 50)
         y = math.max(y, y0 + 40 + 8)
     end
     if to then for _, line in ipairs(ns.Directions.Lines(to.steps)) do text(line) end end
@@ -859,7 +897,7 @@ function RepView:Refresh(query)
             local tkey = g.renown and "renown" or "reputation"
             local okType = not next(types) or types[tkey]
             local okSide = not next(factions) or factions[g.side]
-            local okShow = show == nil or show == g.stats.status
+            local okShow = T.StatusFits(show, g.stats.status)
             local tag = expTag[g.exp]
             local okExp = not picked or (tag and ns.Browser.filters.Expansion[tag])
             -- each count follows the other filters

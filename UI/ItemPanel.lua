@@ -55,9 +55,37 @@ function ItemPanel.Badge(res, kinds)
     return "other", kinds or ""
 end
 
+local function icon(name)
+    local t = name and T.Atlas(name, 14)
+    return t and (t .. " ") or ""
+end
+
 -- When a chip is too long for the panel it drops the name, which is in full just below.
 local NEEDS = { quest = "Needs Quest", achievement = "Needs Achievement", reputation = "Needs Reputation", renown = "Needs Renown",
     covenant = "Needs Covenant", endeavor = "Needs Endeavor", after = "Needs Treasure" }
+-- What a missing requirement or price asks for, the same words in every tab, and the short text for a chip.
+local function reqText(r)
+    if r.kind == "reputation" then return "Needs " .. (r.text or "") .. ": " .. (r.standingText or ""), NEEDS.reputation end
+    if r.kind == "race" then return "Sold to " .. (r.text or "") .. " characters only" end
+    if r.onlyFor then return r.onlyFor .. " quest: " .. (r.text or ""), r.onlyFor .. " Quest" end
+    if r.kind == "quest" then return "Needs quest: " .. (r.text or ""), NEEDS.quest end
+    if r.kind == "achievement" then return "Needs achievement: " .. (r.text or ""), NEEDS.achievement end
+    if r.kind == "endeavor" then
+        local cur = ns.Endeavor and ns.Endeavor.Current()
+        if cur and cur.id == r.endeavorID and r.milestone then return "Unlocks at Milestone " .. r.milestone end
+        return "Needs endeavor: " .. (r.text or ""), NEEDS.endeavor
+    end
+    if r.kind == "class" then return (r.text or "") .. " only" end
+    if r.kind == "renown" or r.kind == "covenant" then return "Needs " .. (r.text or "renown") .. (r.standingText and (": " .. r.standingText) or ""), NEEDS[r.kind] end
+    if r.kind == "after" then
+        if r.after == "treasure" then return "Needs treasure: " .. (r.text or ""), NEEDS.after end
+        return T.AFTER[r.after] .. " only"
+    end
+end
+local function priceText(c)
+    if c.part.type == "money" then return "Need " .. T.Gold(c.need - c.have) .. " more" end
+    return "Need " .. T.Number(c.need - c.have) .. " more " .. T.CostName(c)
+end
 -- Long form for the details chips: color, text, true when it's about alts, and the short text.
 local function longShort(res)
     local e = res and res.best
@@ -69,28 +97,83 @@ local function longShort(res)
         if r.status == "short" then
             -- the faction and standing are in the line below; an alt may have it
             if r.kind == "reputation" and r.charSpecific then return "warn", T.ICON.warn .. " " .. T.CHECK_ALTS, true end
-            if r.kind == "reputation" then return "restrict", "Needs " .. (r.text or "") .. ": " .. (r.standingText or ""), nil, NEEDS.reputation end
-            if r.kind == "race" then return "restrict", "Sold to " .. (r.text or "") .. " characters only" end
-            if r.onlyFor then return "restrict", r.onlyFor .. " quest: " .. (r.text or ""), nil, r.onlyFor .. " Quest" end
-            if r.kind == "quest" then return "restrict", "Needs quest: " .. (r.text or ""), nil, NEEDS.quest end
-            if r.kind == "achievement" then return "restrict", "Needs achievement: " .. (r.text or ""), nil, NEEDS.achievement end
-            if r.kind == "endeavor" then
-                local cur = ns.Endeavor and ns.Endeavor.Current()
-                if cur and cur.id == r.endeavorID and r.milestone then return "restrict", "Unlocks at Milestone " .. r.milestone end
-                return "restrict", "Needs endeavor: " .. (r.text or ""), nil, NEEDS.endeavor
-            end
-            if r.kind == "class" then return "restrict", (r.text or "") .. " only" end
-            if r.kind == "renown" or r.kind == "covenant" then return "restrict", "Needs " .. (r.text or "renown") .. (r.standingText and (": " .. r.standingText) or ""), nil, NEEDS[r.kind] end
-            if r.kind == "after" then return "restrict", r.after == "treasure" and "Needs treasure: " .. (r.text or "") or (T.AFTER[r.after] .. " only"), nil, r.after == "treasure" and NEEDS.after or nil end
+            local t, brief = reqText(r)
+            if t then return "restrict", t, nil, brief end
         end
     end
-    for _, c in ipairs(e.costs) do
-        if c.status == "short" then
-            if c.part.type == "money" then return "warn", "Need " .. T.Gold(c.need - c.have) .. " more" end
-            return "warn", "Need " .. T.Number(c.need - c.have) .. " more " .. T.CostName(c)
-        end
-    end
+    for _, c in ipairs(e.costs) do if c.status == "short" then return "warn", priceText(c) end end
     return "warn", "Can't buy yet"
+end
+
+-- Why the picked character can't get one decor yet, for the details in Vendors and Reputation:
+-- { { color, text }, ... }, one line for everything missing, empty when nothing is.
+-- vendor = the vendor on screen, { name, zone, faction }: its own conditions count when there are several ways to get it.
+-- Second value: true when a reputation or renown level is one of them.
+function ItemPanel.Missing(entry, vendor)
+    local out, seen, level = {}, {}, false
+    local b = ns.Browser.Bucket(entry)
+    local res = b ~= "collected" and ns.App.Answer(entry).res
+    local best = res and res.best
+    if not best then return out, level end
+    local function add(color, t) if t and not seen[t] then seen[t] = true; out[#out + 1] = { color, t } end end
+    local lock = icon(T.ATLAS.lock)
+    local function from(e)
+        if e.event and not e.event.on then add("restrict", icon(T.ATLAS.clock) .. "Only during " .. e.event.label) end
+        for _, list in ipairs({ res.listedConditions or {}, e.requirements }) do
+            for _, r in ipairs(list) do
+                if r.status == "short" then
+                    add("restrict", lock .. (reqText(r) or r.text or ""))
+                    if r.kind == "reputation" or r.kind == "renown" then level = true end
+                    if r.charSpecific then add("warn", T.ICON.warn .. " " .. T.CHECK_ALTS) end
+                elseif r.status == "unknown" and b == "others" then
+                    add("neutral", reqText(r) or r.text) -- can't be checked for this character: say what it asks for
+                    if r.kind == "reputation" or r.kind == "renown" then level = true end
+                end
+            end
+        end
+        for _, c in ipairs(e.costs) do
+            if c.status == "short" then
+                if b == "close" then add("warn", priceText(c)) else add("restrict", lock .. priceText(c)) end
+            end
+        end
+    end
+    -- this vendor's own offer, the best one when it has more
+    local at = best
+    local name = vendor and vendor.name
+    if name and not (best.offer.kind == "vendor" and best.offer.name == name and not best.otherFaction) then
+        local here
+        for _, e in ipairs(res.offers) do
+            if e.offer.kind == "vendor" and e.offer.name == name and (not here or (here.otherFaction and not e.otherFaction) or (here.status ~= "canGet" and e.status == "canGet" and not e.otherFaction)) then here = e end
+        end
+        at = here or best
+    end
+    if at.otherFaction then
+        if at == best or best.otherFaction then add("restrict", lock .. (at.offer.faction or "") .. " only"); return out, level end
+        add("restrict", lock .. "This vendor: " .. at.offer.faction .. " only")
+        if b ~= "canNow" then from(best) end
+    elseif not (b == "canNow" and at.status == "canGet") then
+        from(at)
+        if #out == 0 and at ~= best then from(best) end
+    end
+    -- the other faction's copy of a vendor that also stands in a place of yours
+    local mine = ns.App.Picked().faction
+    if vendor and vendor.faction and vendor.faction ~= "Neutral" and mine and vendor.faction ~= mine and not at.otherFaction and at.offer.name == name then
+        for _, z in ipairs(at.offer.zones or {}) do
+            local known = ns.Vendors and ns.Vendors[name .. "|" .. z]
+            local f = at.offer.zoneFaction and at.offer.zoneFaction[z] or (known and ({ A = "Alliance", H = "Horde" })[known.f])
+            if z ~= vendor.zone and f ~= vendor.faction then
+                table.insert(out, 1, { "restrict", lock .. "This vendor: " .. vendor.faction .. " only" })
+                if b == "canNow" then out[#out + 1] = { "good", icon(T.ATLAS.owned) .. "Can Get Now from " .. name .. ", " .. z } end
+                return out, level
+            end
+        end
+    end
+    -- not from this vendor, but another way is open
+    if b == "canNow" and #out > 0 then
+        local o = best.offer
+        add("good", icon(T.ATLAS.owned) .. (o.kind == "vendor" and "Can Get Now from " .. (o.name or "") or "Can Get Now: " .. (T.KIND[o.kind] or o.kind) .. (o.name and " " .. o.name or "")))
+    end
+    return out, level
 end
 
 ---------------------------------------------------------------------------
@@ -202,6 +285,7 @@ local function inHead(self, fn)
     return h
 end
 
+-- Returns where the last row ends, its top and its height; nil without chips.
 local function chips(self, list)
     if #list == 0 then return end
     local x, rowH = 0, 26 -- a row is as high as its highest chip
@@ -250,12 +334,36 @@ local function chips(self, list)
         chip:SetPoint("TOPLEFT", self.content, "TOPLEFT", x, -self.cursor)
         x = x + w + 6
     end
-    self.cursor = self.cursor + rowH + 10
+    local top = self.cursor
+    self.cursor = top + rowH + 10
+    return x - 6, top, rowH
 end
 
-local function icon(name)
-    local t = name and T.Atlas(name, 14)
-    return t and (t .. " ") or ""
+-- The patch that added the decor: small, on the right of the status. A status too long to share its row moves
+-- down a little, and the patch goes under the placement cost. y = the line under that cost.
+local function patchNote(self, name, y, endX, top, rowH)
+    if not name then return end
+    local fs = acquire(self, "patch", function()
+        local f = self.content:CreateFontString(nil, "OVERLAY", "HousemateLabel")
+        f:SetJustifyH("RIGHT")
+        return f
+    end)
+    fs:SetText("Patch " .. name)
+    local h = fs:GetStringHeight()
+    if endX and endX + 10 <= HEAD_W - fs:GetStringWidth() then
+        y = top + (rowH - h) / 2
+    elseif top and top < y + h + 6 then
+        local down = y + h + 6 - top
+        for i = 1, self.used.chip or 0 do
+            local chip = self.pool.chip[i]
+            local point, rel, relPoint, cx, cy = chip:GetPoint(1)
+            chip:SetPoint(point, rel, relPoint, cx, cy - down)
+        end
+        self.cursor = self.cursor + down
+    else
+        self.cursor = math.max(self.cursor, y + h + 6)
+    end
+    fs:SetPoint("TOPRIGHT", self.content, "TOPLEFT", HEAD_W, -y)
 end
 
 ---------------------------------------------------------------------------
@@ -271,7 +379,7 @@ local function subjectOf(entry)
     local me, pick
     for _, x in ipairs(w) do
         if x.char.isMe then me = x end
-        if ns.App.forKey ~= "warband" and x.char.key == ns.App.forKey then pick = x end
+        if x.char.key == ns.App.forKey then pick = x end
     end
     return pick or me, w
 end
@@ -358,7 +466,7 @@ end
 -- how to get it: the offers this character can use, then one line for the other faction.
 -- first = the quest shown above as step 1. Returns the way to the closest vendor.
 local function howToGet(self, res, isOwned, first, who)
-    local me = UnitFactionGroup("player")
+    local me = who and who.sx and who.sx.char.faction or UnitFactionGroup("player")
     local others = {}
     local nearest
     -- if every offer is the other faction's, show them in full (with the faction) instead of one line
@@ -437,9 +545,9 @@ local function howToGet(self, res, isOwned, first, who)
             for _, p in ipairs(g.places) do
                 -- the faction only when it isn't yours
                 local f = p.faction and p.faction ~= me and p.faction or nil
-                local where = p.zone .. (f and ((p.zone ~= "" and " · " or "") .. f) or "")
                 -- one vendor: name and place on two lines beside the portrait; several: a line each
                 local one = #g.places == 1
+                local where = (one and T.ZoneText(p.zone) or p.zone) .. (f and ((p.zone ~= "" and " · " or "") .. f) or "")
                 local size, top = one and 40 or 24, self.cursor
                 local face = acquire(self, one and "face" or "smallface", function() return T.Portrait(self.content, size) end)
                 face:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -top); face:SetVendor(p.name, p.zone)
@@ -680,6 +788,7 @@ function ItemPanel:Render()
         self.preview:Hide(); self.head:Hide(); self.headLine:Hide()
         for _, b in pairs(self.buttons) do b:Hide() end
         if self.copyName then self.copyName:Hide() end
+        if self.heart then self.heart:Hide() end
         -- centered in the panel
         local fs = acquire(self, "empty", function()
             local f = self.frame:CreateFontString(nil, "OVERLAY", "HousemateBody")
@@ -726,7 +835,9 @@ function ItemPanel:Render()
         elseif v == "short" then
             local k, t, alts, brief = longShort(res)
             chipSays = alts == true
-            list[#list + 1] = { k, t, nil, not alts and (k == "warn" and "close" or "cantYet") or nil, brief }
+            -- the same status as the tile and the other tabs: Close only from half the price
+            local st = not alts and ((sx.char.key == ns.App.Picked().key and ns.Browser.Bucket(entry) == "close") and "close" or "cantYet") or nil
+            list[#list + 1] = { st == "cantYet" and "restrict" or k, t, nil, st, brief }
             if #altCan > 0 then list[#list + 1] = { "good", "Can Get Now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best"
             else extra = "closest" end
         elseif v == "shop" then
@@ -759,12 +870,15 @@ function ItemPanel:Render()
         local cost = T.PlacementCost(info.placementCost or 0)
         local nameTop = self.cursor
         local nameFS = text(self, T.QualityHex(info.quality) .. (info.name or "") .. "|r", "HousemateLarge", 0, nil)
-        nameFS:SetWidth(HEAD_W - 56); self.cursor = nameTop + nameFS:GetStringHeight() + 5
+        nameFS:SetWidth(HEAD_W - 84); self.cursor = nameTop + nameFS:GetStringHeight() + 5
         if not self.copyName then self.copyName = T.CopyButton(self.content) end
         self.copyName:ClearAllPoints()
         self.copyName:SetPoint("TOPRIGHT", self.content, "TOPLEFT", HEAD_W, -(nameTop + 1))
         self.copyName:SetScript("OnClick", function() T.Copy(info.name or "") end)
         self.copyName:Show()
+        if not self.heart then self.heart = T.NameHeart(self.content) end
+        self.heart:ClearAllPoints(); self.heart:SetPoint("RIGHT", self.copyName, "LEFT", -6, 0)
+        self.heart:SetDecor(entry)
         local metaTop = self.cursor
         local costFS = acquire(self, "cost", function()
             local f = self.content:CreateFontString(nil, "OVERLAY", "HousemateBody")
@@ -773,9 +887,9 @@ function ItemPanel:Render()
         end)
         costFS:SetText(cost)
         costFS:SetPoint("TOPRIGHT", self.content, "TOPLEFT", HEAD_W, -metaTop)
-        local meta = { T.SIZE[info.size] }
+        local meta = { T.SIZE[info.size] and "Size: " .. T.SIZE[info.size] }
         local exp = ns.Browser and ns.Browser.ExpansionName and ns.Browser.ExpansionName(entry)
-        if exp then meta[#meta + 1] = exp end
+        if exp then meta[#meta + 1] = "Expansion: " .. exp end
         if info.canCustomize then meta[#meta + 1] = "Dyeable" end
         -- Blizzard's own words for where it can go
         if info.isAllowedOutdoors == false then meta[#meta + 1] = HOUSING_DECOR_ONLY_PLACEABLE_INSIDE or "Only placeable inside" end
@@ -783,7 +897,7 @@ function ItemPanel:Render()
         local metaFS = text(self, table.concat(meta, " · "), "HousemateSmall", 0, T.muted)
         metaFS:SetWidth(HEAD_W - 70); self.cursor = metaTop + metaFS:GetStringHeight() + 5
         gap(self, 6)
-        chips(self, list)
+        patchNote(self, ns.Patches.Name(entry.recordID), metaTop + costFS:GetStringHeight() + 4, chips(self, list))
     end)
     self.head:SetHeight(headH + 4); self.head:Show(); self.headLine:Show()
     -- a low window: the picture gets smaller, so the text keeps its room
@@ -864,8 +978,7 @@ function ItemPanel:Render()
             if not to.faction then self.vendorLoc = to.spot end
             rule(self)
             -- name the character only when we're sure it can get it now
-            local mine = ns.App.Result and ns.App.Result(entry)
-            label(self, "directions", "Directions", forRace or to.faction or (not isOwned and mine and mine.verdict == "canGet" and UnitName("player")) or nil)
+            label(self, "directions", "Directions", forRace or to.faction or (not isOwned and sx.char.isMe and res.verdict == "canGet" and UnitName("player")) or nil)
             for _, line in ipairs(ns.Directions.Lines(to.steps)) do text(self, line, "HousemateBody") end
         end
     end
@@ -1107,22 +1220,35 @@ function ItemPanel.NewSelected(parent)
     f.label = f:CreateFontString(nil, "OVERLAY", "HousemateBold"); f.label:SetPoint("TOPLEFT", 0, -3); f.label:SetText(T.Heading("selected", "Selected Decor")); T.TextColor(f.label, "label")
     f.pill = T.Pill(f); f.pill:SetPoint("TOPRIGHT", 0, 0)
     f.name = f:CreateFontString(nil, "OVERLAY", "HousemateBody"); f.name:SetPoint("TOPLEFT", 0, -28); f.name:SetJustifyH("LEFT"); f.name:SetWordWrap(true)
+    f.heart = T.NameHeart(f); f.heart:SetPoint("TOPRIGHT", 0, -26)
+    f.missing = f:CreateFontString(nil, "OVERLAY", "HousemateBody"); f.missing:SetPoint("TOPLEFT", f.name, "BOTTOMLEFT", 0, -4); f.missing:SetJustifyH("LEFT"); f.missing:SetWordWrap(true)
     f.preview = ItemPanel.NewPreview(f, 190)
     f.view = T.Button(f, "View in Catalog", 128, true) -- the main action, under the picture
     f.view:SetPoint("TOPLEFT", f.preview, "BOTTOMLEFT", 0, -8); f.view:SetPoint("TOPRIGHT", f.preview, "BOTTOMRIGHT", 0, -8)
     f.view:SetScript("OnClick", function() if f.entry then ns.Browser.Reveal(f.entry) end end)
+    -- Under the name: what's still missing for it, one line each.
     -- room: the height you have; the picture gives way first. Returns the height it takes.
-    function f:SetDecor(entry, width, level, room)
+    function f:SetDecor(entry, width, level, room, vendor)
         self.entry = entry
-        self.name:SetWidth(width)
+        local lines, saysLevel = ItemPanel.Missing(entry, vendor)
+        if level then -- Reputation says "Check Alts" beside the progress by character
+            for i = #lines, 1, -1 do if lines[i][2]:find(T.CHECK_ALTS, 1, true) then table.remove(lines, i) end end
+        end
+        if saysLevel then level = nil end -- said below
+        self.name:SetWidth(width - 28)
+        self.heart:SetDecor(entry)
         self.name:SetText(T.QualityHex(entry.info.quality) .. (entry.info.name or "") .. "|r" .. (level and ("  |cff" .. T.muted .. level .. "|r") or ""))
         T.SetPill(self.pill, (ns.Browser.Bucket(entry)))
-        local top = 28 + math.ceil(self.name:GetStringHeight()) + 8
+        for i, l in ipairs(lines) do lines[i] = T.Color(l[1], l[2]) end
+        self.missing:SetWidth(width); self.missing:SetText(table.concat(lines, "\n")); self.missing:SetShown(#lines > 0)
+        local top = 28 + math.max(16, math.ceil(self.name:GetStringHeight())) + (#lines > 0 and 4 + math.ceil(self.missing:GetStringHeight()) or 0) + 8
         local h = room and math.min(190, room - top - 36) or 190
-        if h < 110 then h = math.max(60, math.min(110, h + 44)) end -- a very low window: one row of the list instead of two
-        self.preview:SetHeight(h)
+        if h < 110 then h = math.min(110, h + 44) end -- a very low window: one row of the list instead of two
+        local fits = h >= 48 -- no picture at all rather than a list you can't reach
+        if not fits then h = 1 end
+        self.preview:SetHeight(h); self.preview:SetShown(fits)
         self.preview:ClearAllPoints(); self.preview:SetPoint("TOPLEFT", 0, -top); self.preview:SetPoint("TOPRIGHT", 0, -top)
-        self.preview:ShowItem(entry.info)
+        if fits then self.preview:ShowItem(entry.info) end
         self:SetSize(width, top + h + 36)
         self:Show()
         return top + h + 36
