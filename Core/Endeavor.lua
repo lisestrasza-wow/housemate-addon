@@ -1,6 +1,6 @@
 -- Housemate: which Endeavor each of your neighborhoods is running right now.
--- Some neighborhood vendors only come with one Endeavor (the list, with IDs, is
--- in Data/Corrections.lua). You can have a house in both neighborhoods, and each
+-- Some neighborhood vendors only come with one Endeavor (Housemate_Data.lua has
+-- its ID, Data/Corrections.lua the title). You can have a house in both neighborhoods, and each
 -- runs its own. Blizzard's C_NeighborhoodInitiative tells us about one at a time,
 -- the way the Housing Dashboard does when you pick a house there. Read only.
 local _, ns = ...
@@ -105,7 +105,7 @@ function Endeavor.Matches(id, recordID)
     if #Endeavor.All() == 0 then return nil end
     local here = Endeavor.Running(id)
     if #here == 0 then return false end
-    local need = ns.Corrections.decorMilestone[recordID or 0]
+    local need = ns.Database.Milestone(recordID)
     if need then return here[1].reached >= need end
     for _, e in ipairs(here) do if e.last > 0 and e.reached >= e.last then return true end end
     return nil
@@ -113,21 +113,11 @@ end
 
 -- The Endeavor a vendor comes with: ID and Blizzard's title, or nil.
 -- Only in the two housing neighborhoods: Hesta Forlath also sells in Silvermoon City.
-local NEIGHBORHOOD = { ["Founder's Point"] = true, ["Razorwind Shores"] = true }
 function Endeavor.ForVendor(name, zone)
-    local id = name and NEIGHBORHOOD[zone or ""] and ns.Corrections.vendorEndeavor[name]
+    local v = ns.Database.Place(name, zone)
+    local id = v and v.endeavorID
     if not id then return nil end
     return id, ns.Corrections.endeavorTitle[id]
-end
-
--- The stored vendor notes say the same thing in Blizzard's words.
-for _, list in ipairs({ ns.Vendors or {}, ns.VendorNotes or {} }) do
-    for key, v in pairs(list) do
-        local id, title = Endeavor.ForVendor(key:match("^(.-)|(.*)$"))
-        if id then
-            if type(v) == "table" then v.note = "Endeavor: " .. title else list[key] = "Endeavor: " .. title end
-        end
-    end
 end
 
 ---------------------------------------------------------------------------

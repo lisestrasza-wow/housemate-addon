@@ -1,7 +1,8 @@
 -- Housemate: the Vendors tab. Vendors grouped by expansion, then zone, as
 -- cards (faction, owned / total, a strip of their decor, who can buy, progress).
 -- One click on a card shows that vendor's decor on the right, with Track.
--- Vendor locations: Housing Decor Guide (MIT); everything else from the game.
+-- A vendor with several places is one card that lists them, your own faction's first. A
+-- neighborhood vendor is always a card of its own: each neighborhood has its own copy.
 
 local _, ns = ...
 local T = ns.Theme
@@ -9,6 +10,7 @@ local VendorsView = {}
 ns.VendorsView = VendorsView
 
 local SIDE_W, DETAIL_W, CARD_H, GAP, THUMB = 240, 400, 168, 12, 44
+local PLACE_H = 17 -- what each further place adds to a card
 local show = nil  -- nil = all, or a status key (same as Catalog)
 local factions = {} -- none picked = all (same as Catalog)
 local eventFilter = {}
@@ -25,13 +27,17 @@ local function norm(n) return (n or ""):lower():gsub("^the ", "") end
 -- Data: every vendor in the catalog, with its decor
 ---------------------------------------------------------------------------
 local vendors, expOrder
-local all, allFor -- the same list, without the expansions
+local all, allFor, sortedFor -- the same list, without the expansions; the faction its places are sorted for
 
 local function expansionOfVendor(v)
     -- holiday vendors (Winter Veil, Brewfest...) belong to no expansion
     local req = v.note and ns.Events.Requirement(v.note)
     if req and req.label and not req.label:find("Timewalking") then return "World Events" end
-    local loc = (ns.Vendors and ns.Vendors[v.key]) or v.loc
+    local loc = v.loc
+    for _, p in ipairs(v.places) do -- a place without one: the vendor's other places know it
+        if loc and (loc.exp or "") ~= "" then break end
+        loc = p.loc
+    end
     if loc and loc.exp and loc.exp ~= "" then
         -- use Blizzard's own name for it ("Burning Crusade", not "The Burning Crusade")
         local g = ns.Browser.expansionGroup
@@ -49,10 +55,32 @@ local function expansionOfVendor(v)
     return best or (exp and T.ExpKey(exp)) or "Other"
 end
 
+-- The place to show first is where the picked character can buy: v.zone, v.loc and v.faction are that place's.
+-- v.faction is nil when the vendor sells to both factions.
+local LETTER = { Alliance = "A", Horde = "H" }
+local function arrange()
+    local me = ns.App.Picked()
+    me = me and me.faction or UnitFactionGroup("player")
+    if sortedFor == me then return end
+    sortedFor = me
+    local function rank(p) return p.faction == me and 1 or p.faction and 3 or 2 end
+    for _, v in ipairs(all) do
+        table.sort(v.places, function(a, b)
+            local x, y = rank(a), rank(b)
+            if x ~= y then return x < y end
+            return a.zone < b.zone
+        end)
+        local p = v.places[1]
+        v.zone, v.loc, v.faction = p.zone, p.loc, p.faction
+        for _, q in ipairs(v.places) do if q.faction ~= v.faction then v.faction = nil end end
+    end
+end
+
 -- Every vendor, read once per catalog. The world map uses it too, also before the window was ever opened.
+-- v.places = { { zone, loc, faction = who can buy there (nil = both), items, has }, ... }
 function VendorsView.All()
-    if all and allFor == ns.App.catalogVersion then return all end
-    all, allFor = {}, ns.App.catalogVersion
+    if all and allFor == ns.App.catalogVersion then arrange(); return all end
+    all, allFor, sortedFor = {}, ns.App.catalogVersion, nil
     local byKey = {}
     for _, entry in pairs(ns.Catalog.entries) do
         for _, o in ipairs(entry.fixed.offers or {}) do
@@ -60,17 +88,27 @@ function VendorsView.All()
                 local zones = (o.zones and #o.zones > 0) and o.zones or { "" }
                 for _, z in ipairs(zones) do
                     local key = o.name .. "|" .. z
-                    local v = byKey[key]
+                    local known = ns.Database.Place(o.name, z)
+                    local id = known and known.home or key -- every place of one vendor shares its home
+                    local v = byKey[id]
                     if not v then
-                        local f = (o.zoneFaction and o.zoneFaction[z]) or o.faction
-                        local loc = ns.Directions and ns.Directions.VendorLoc(o.name, z, f ~= "Neutral" and f or nil) or (ns.Vendors and ns.Vendors[key])
-                        if not f and loc then f = (loc.f == "A" and "Alliance") or (loc.f == "H" and "Horde") or nil end
-                        v = { key = key, name = o.name, zone = z, faction = f, loc = loc, note = (loc and loc.note) or o.availability, items = {}, seen = {} }
-                        byKey[key] = v
+                        v = { key = known and o.name .. "|" .. known.home[1].zone or key, name = o.name, places = {}, items = {}, seen = {}, words = {} }
+                        byKey[id] = v
                         all[#all + 1] = v
                     end
+                    local p = v.places[key]
+                    if not p then
+                        local f = not o.sellsToAll and ((o.zoneFaction and o.zoneFaction[z]) or o.faction) or nil
+                        local loc = ns.Directions.VendorLoc(o.name, z, f)
+                        if not f and loc and not o.sellsToAll then f = (loc.f == "A" and "Alliance") or (loc.f == "H" and "Horde") or nil end
+                        p = { zone = z, loc = loc, faction = f, items = {}, has = {} }
+                        v.places[key] = p
+                        v.places[#v.places + 1] = p
+                        v.note = v.note or (loc and loc.note) or (not loc and o.availability) or nil
+                    end
+                    if not p.has[entry] then p.has[entry] = true; p.items[#p.items + 1] = entry end
                     if not v.seen[entry.recordID] then v.seen[entry.recordID] = true; v.items[#v.items + 1] = entry end
-                    v.words = v.words or {}; ns.Search.Offer(v.words, o, z)
+                    ns.Search.Offer(v.words, o, z)
                 end
             end
         end
@@ -84,6 +122,7 @@ function VendorsView.All()
         for _, w in ipairs(v.words) do if not seen[w] then seen[w] = true; words[#words + 1] = w end end
         v.words = words
     end
+    arrange()
     return all
 end
 
@@ -96,15 +135,24 @@ local function build()
     for _, t in pairs(g and g.tags or {}) do if t.tagName then expOrder[t.tagName] = t.orderIndex or 50 end end
 end
 
--- The other faction's vendor: you can look, but not buy.
-local function barred(v)
+-- The other faction's vendor: you can look, but not buy. entry: that decor only, which a vendor
+-- can have in one place and not in another.
+local function barred(v, entry)
     local mine = ns.App.Picked()
-    return ns.WontSell(v.faction, v.zone, mine and mine.faction)
+    for _, p in ipairs(v.places) do
+        if (not entry or p.has[entry]) and not ns.WontSell(p.faction, p.zone, mine and mine.faction) then return false end
+    end
+    return true
 end
 
--- The faction a vendor sells to. Neighborhood vendors sell to both.
-local function sideOf(v)
-    return not ns.Corrections.sellsToAll[v.zone or ""] and v.faction or "Neutral"
+-- The faction a vendor sells to: "Neutral" when both can buy.
+local function sideOf(v) return v.faction or "Neutral" end
+local function hood(v) return ns.Corrections.sellsToAll[v.zone or ""] == true end
+
+-- "Boralus Harbor  70.8, 16.4", with the crest of the faction that can buy there.
+local function placeText(p, crest, before)
+    local icon = crest and p.faction and T.Atlas(T.ATLAS[p.faction], 14)
+    return (icon and icon .. " " or "") .. (before or "") .. (p.loc and p.loc.place or p.zone) .. (p.loc and p.loc.x and string.format("  %.1f, %.1f", p.loc.x, p.loc.y) or "")
 end
 
 -- Does this vendor belong under the Status row picked? The other faction's vendors are
@@ -116,7 +164,7 @@ end
 -- One decor's status at this vendor. The same decor can still be Can Get Now at one of yours: Catalog says that.
 function VendorsView.StatusAt(v, entry)
     local b = ns.Browser.Bucket(entry)
-    if b ~= "collected" and barred(v) then return "otherSide" end
+    if b ~= "collected" and barred(v, entry) then return "otherSide" end
     if b ~= "collected" and ns.Endeavor.Away(v.name, v.zone) then return "cantYet" end -- not there now
     return b
 end
@@ -189,6 +237,9 @@ function VendorsView.Create(parent, tabsFrame)
     det.when:SetJustifyH("LEFT"); det.when:SetWidth(DETAIL_W - 28 - DET_X - 24)
     det.spot = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.spot:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", 0, -6)
     det.spot:SetJustifyH("LEFT"); det.spot:SetWidth(DETAIL_W - 28 - DET_X - 112); T.TextColor(det.spot, "muted")
+    -- who can buy, and the vendor's other places
+    det.more = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.more:SetPoint("TOPLEFT", det.spot, "BOTTOMLEFT", 0, -6)
+    det.more:SetJustifyH("LEFT"); det.more:SetWidth(DETAIL_W - 28 - DET_X); det.more:SetSpacing(4); T.TextColor(det.more, "muted")
     det.copyName = T.CopyButton(det); det.copyName:SetPoint("TOPRIGHT", -14, -16)
     det.copyWhere = T.CopyButton(det, "Copy Location", 104); det.copyWhere:SetPoint("TOPRIGHT", det.where, "BOTTOMLEFT", DETAIL_W - 28 - DET_X, -2) -- beside the coordinates it copies
     det.line = T.Divider(det); det.line:SetPoint("RIGHT", det, "RIGHT", -14, 0) -- its top: ShowVendor
@@ -223,7 +274,7 @@ function VendorsView.Create(parent, tabsFrame)
     local view = CreateScrollBoxListLinearView()
     view:SetElementExtentCalculator(function(_, d)
         if d.kind == "exp" then return T.EXP_BANNER_H + 10 elseif d.kind == "zone" then return T.ZONE_H end
-        return CARD_H + GAP
+        return CARD_H + PLACE_H * d.more + GAP
     end)
     view:SetElementInitializer("Frame", function(row, d) self:InitRow(row, d) end)
     ScrollUtil.InitScrollBoxListWithScrollBar(box, bar, view)
@@ -257,7 +308,7 @@ local function card(row, i)
     c.name = c:CreateFontString(nil, "OVERLAY", "HousemateBold"); c.name:SetHeight(18); c.name:SetJustifyV("BOTTOM")
     c.name:SetJustifyH("LEFT"); c.name:SetWordWrap(false) -- the details have it in full
     c.where = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.where:SetPoint("TOPLEFT", TEXT_X, -36); c.where:SetPoint("RIGHT", -12, 0)
-    c.where:SetJustifyH("LEFT"); c.where:SetWordWrap(false)
+    c.where:SetJustifyH("LEFT"); c.where:SetWordWrap(false); c.where:SetSpacing(4)
     c.thumbs = {}
     for t = 1, 8 do
         local th = T.Thumb(c, THUMB); th:EnableMouse(false) -- the whole card is the button
@@ -298,7 +349,7 @@ function VendorsView:InitRow(row, d)
     for i, v in ipairs(d.items) do
         local c = card(row, i)
         c.v = v
-        c:ClearAllPoints(); c:SetSize(w, CARD_H); c:SetPoint("TOPLEFT", (i - 1) * (w + GAP), 0)
+        c:ClearAllPoints(); c:SetSize(w, CARD_H + PLACE_H * (d.more or 0)); c:SetPoint("TOPLEFT", (i - 1) * (w + GAP), 0)
         local total, ownedN, st, stN, n = stats(v)
         local nameX
         if sideOf(v) ~= "Neutral" and T.HasAtlas(T.ATLAS[sideOf(v)] or "") then c.fac:SetAtlas(T.ATLAS[sideOf(v)]); c.fac:Show()
@@ -307,7 +358,9 @@ function VendorsView:InitRow(row, d)
         c.name:ClearAllPoints(); c.name:SetPoint("TOPLEFT", TEXT_X + (c.fac:IsShown() and 20 or 0), -13); c.name:SetPoint("RIGHT", c.owned, "LEFT", -8, 0)
         c.name:SetFontObject("HousemateBold"); c.name:SetText(v.name)
         nameX = TEXT_X + (c.fac:IsShown() and 20 or 0)
-        c.where:SetText((v.loc and v.loc.place or v.zone) .. (v.loc and v.loc.x and string.format("  %.1f, %.1f", v.loc.x, v.loc.y) or ""))
+        local lines = {}
+        for n, p in ipairs(v.places) do lines[n] = placeText(p, #v.places > 1) end
+        c.where:SetText(table.concat(lines, "\n"))
         c.owned:SetText(T.CountText(ownedN, total) .. " collected"); c.owned:SetTextColor(T.TextRGB(T.CountColor(ownedN, total)))
         -- a long name first takes the word "collected", then a smaller font
         local function tight() return c.name:GetUnboundedStringWidth() > w - nameX - 20 - c.owned:GetStringWidth() end
@@ -315,6 +368,7 @@ function VendorsView:InitRow(row, d)
         if tight() then c.name:SetFontObject("HousemateSmall") end
         for t = 1, 8 do
             local th, entry = c.thumbs[t], v.items[t]
+            th:SetPoint("TOPLEFT", 12 + (t - 1) * (THUMB + 6), -64 - PLACE_H * (d.more or 0))
             if entry and 12 + t * (THUMB + 6) < w - 6 then
                 th:SetDecor(entry, VendorsView.StatusAt(v, entry)); th:Show()
             else
@@ -338,7 +392,7 @@ function VendorsView:InitRow(row, d)
             if live or req and req.labels then short = est and est.label end
             sub = (est and est.label or v.note) .. (on and est and est.ends and ", until " .. ns.Events.FormatDay(est.ends) or "")
         end
-        local races = ns.Corrections.vendorRace[v.name]
+        local races = v.loc and v.loc.races
         if v.note and not eid then pic = est and T.EventIcon(est.label) or nil end
         if races then sub, short, pic, live = ns.RaceNames(races) .. " only", nil, nil, false end
         local badge = live and c.now:GetWidth() + 8 or 0
@@ -462,7 +516,7 @@ function VendorsView:ShowVendor(v)
     local det = self.det
     for _, r in ipairs(det.rows) do r:Hide() end
     if not v then
-        det.face:Hide(); det.name:SetText("Pick a vendor"); det.sub:SetText(""); det.where:SetText(""); det.evIcon:Hide(); det.ev:Hide(); det.now:Hide(); det.when:Hide(); det.spot:Hide(); det.line:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", -DET_X, -10)
+        det.face:Hide(); det.name:SetText("Pick a vendor"); det.sub:SetText(""); det.where:SetText(""); det.evIcon:Hide(); det.ev:Hide(); det.now:Hide(); det.when:Hide(); det.spot:Hide(); det.more:Hide(); det.line:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", -DET_X, -10)
         det.later:Hide(); det.track:Hide(); det.copyName:Hide(); det.copyWhere:Hide()
         det.dirLabel:Hide(); det.dir:Hide(); det.selected:Hide(); det.label:Hide()
         return
@@ -471,13 +525,14 @@ function VendorsView:ShowVendor(v)
     det.face:SetVendor(v.name, v.zone); det.face:Show()
     det.name:SetText(v.name)
     local sub = { v.exp }
-    if sideOf(v) ~= "Neutral" then sub[#sub + 1] = v.faction end
-    local class = ns.Corrections.vendorClass[v.name]
+    if v.faction then sub[#sub + 1] = v.faction end
+    local class = v.loc and v.loc.class
     if class then sub[#sub + 1] = ns.ClassName(class) .. " only" end
-    local races = ns.Corrections.vendorRace[v.name]
+    local races = v.loc and v.loc.races
     if races then sub[#sub + 1] = ns.RaceNames(races) .. " only" end
     det.sub:SetText(table.concat(sub, " · "))
-    local where = T.ZoneText(v.zone)
+    local crest = #v.places > 1 and v.places[1].faction and T.Atlas(T.ATLAS[v.places[1].faction], 14)
+    local where = (crest and crest .. " " or "") .. T.ZoneText(v.zone)
     local at = v.loc and v.loc.x and string.format("%.1f, %.1f", v.loc.x, v.loc.y)
     det.spot:SetText(at and ((v.loc.place and ("From " .. v.loc.place .. "  ") or "") .. at) or "")
     det.spot:SetShown(at and true or false)
@@ -510,7 +565,13 @@ function VendorsView:ShowVendor(v)
     local back = label and -evX or 0
     det.spot:SetPoint("TOPLEFT", under, "BOTTOMLEFT", back, -6)
     det.copyWhere:SetPoint("TOPRIGHT", under, "BOTTOMLEFT", back + DETAIL_W - 28 - DET_X, label and -5 or -2) -- clear of the badge
-    det.line:SetPoint("TOPLEFT", at and det.spot or under, "BOTTOMLEFT", (at and 0 or back) - DET_X, -10)
+    local more = {}
+    if hood(v) then more[1] = "Who can buy: Both factions" end
+    for n = 2, #v.places do more[#more + 1] = placeText(v.places[n], true, "Also in ") end
+    det.more:SetText(table.concat(more, "\n")); det.more:SetShown(#more > 0)
+    det.more:SetPoint("TOPLEFT", at and det.spot or under, "BOTTOMLEFT", at and 0 or back, -6)
+    local last = #more > 0 and det.more or at and det.spot or under
+    det.line:SetPoint("TOPLEFT", last, "BOTTOMLEFT", ((at or #more > 0) and 0 or back) - DET_X, -10)
     det.copyName:Show(); det.copyName:SetScript("OnClick", function() T.Copy(v.name) end)
     if v.loc and v.loc.x then
         det.copyWhere:Show()
@@ -525,7 +586,12 @@ function VendorsView:ShowVendor(v)
     end
     det.label:Show()
     -- directions for the character you're playing (same steps as Catalog)
-    local to = ns.Directions and ns.Directions.ForOffer({ kind = "vendor", name = v.name, zones = { (ns.Endeavor.Where(v.name, v.zone)) }, faction = v.faction })
+    local zones, zoneFaction = { (ns.Endeavor.Where(v.name, v.zone)) }, {}
+    for n, p in ipairs(v.places) do
+        if n > 1 then zones[n] = p.zone end
+        zoneFaction[p.zone] = p.faction
+    end
+    local to = ns.Directions and ns.Directions.ForOffer({ kind = "vendor", name = v.name, zones = zones, zoneFaction = zoneFaction, faction = v.faction })
     local steps = to and to.steps or {}
     if #steps > 0 then
         det.dirLabel:SetText(T.Heading("directions", "Directions · " .. (to.faction or UnitName("player") or "")))
@@ -536,7 +602,7 @@ function VendorsView:ShowVendor(v)
     end
     det.selected:ClearAllPoints(); det.selected:SetPoint("TOPLEFT", #steps > 0 and det.dir or det.line, "BOTTOMLEFT", 0, -14)
     -- a low window: the picture gets smaller, so two rows of the list stay in view
-    local top = 14 + det.name:GetStringHeight() + 4 + det.sub:GetStringHeight() + 7 + det.where:GetStringHeight() + evH + (at and 6 + det.spot:GetStringHeight() or 0) + 10
+    local top = 14 + det.name:GetStringHeight() + 4 + det.sub:GetStringHeight() + 7 + det.where:GetStringHeight() + evH + (at and 6 + det.spot:GetStringHeight() or 0) + (#more > 0 and 6 + det.more:GetStringHeight() or 0) + 10
         + (#steps > 0 and 8 + det.dirLabel:GetStringHeight() + 6 + det.dir:GetStringHeight() or 0) + 14
     det.selected:SetDecor(self.previewEntry, DETAIL_W - 28, nil, det:GetHeight() - top - 12 - 24 - 2 * 48 - 52, v)
     local y = 0
@@ -599,16 +665,22 @@ local function clearFilters() show, factions, hoods, endeavors, eventFilter, exp
 
 function VendorsView:Refresh(query)
     self.query = ns.Search.Key(query)
+    VendorsView.All() -- puts the picked character's own places first
     if not vendors or self.builtFor ~= ns.App.catalogVersion then
         local key = VendorsView.selected and VendorsView.selected.key -- a new list: find the one you picked again
         build(); self.builtFor = ns.App.catalogVersion
         VendorsView.selected, self.previewEntry = nil, nil
         for _, v in ipairs(vendors) do if v.key == key then VendorsView.selected = v; break end end
     end
+    -- another character's faction can put another place first, with its own expansion
+    if self.sideFor ~= sortedFor then
+        self.sideFor = sortedFor
+        for _, v in ipairs(vendors) do v.exp = expansionOfVendor(v) end
+    end
     local want
     if VendorsView.pendingKey then
         for _, v in ipairs(vendors) do
-            if v.key == VendorsView.pendingKey or v.key:find("^" .. VendorsView.pendingKey:gsub("%p", "%%%0")) then want = v; break end
+            if v.key == VendorsView.pendingKey or v.places[VendorsView.pendingKey] or v.key:find("^" .. VendorsView.pendingKey:gsub("%p", "%%%0")) then want = v; break end
         end
         VendorsView.pendingKey = nil
         if want then VendorsView.selected, self.previewEntry = want, nil end
@@ -625,7 +697,7 @@ function VendorsView:Refresh(query)
         local fname = sideOf(v)
         local okHood = not next(hoods) or hoods[v.zone] == true
         local eid = ns.Endeavor.ForVendor(v.name, v.zone)
-        local both = ns.Corrections.sellsToAll[v.zone or ""] -- the neighborhoods: under Alliance, Horde and Neutral
+        local both = hood(v) -- the neighborhoods: under Alliance, Horde and Neutral
         local okFaction = not next(factions) or both or factions[fname] == true
         if q ~= "" and not v.find then v.find = ns.Search.Text(v.words) end
         local okSearch = q == "" or v.find:find(q, 1, true) ~= nil
@@ -720,7 +792,8 @@ function VendorsView:Refresh(query)
             lastZone, pair = v.zone, nil
         end
         if pair and #pair.items < 2 then pair.items[2] = v
-        else pair = { kind = "cards", items = { v }, alone = pair == nil }; rows[#rows + 1] = pair end
+        else pair = { kind = "cards", items = { v }, alone = pair == nil, more = 0 }; rows[#rows + 1] = pair end
+        pair.more = math.max(pair.more, #v.places - 1)
     end
     -- other filters or search: from the top. Anything else keeps your place.
     local now = self.query .. "|" .. self.chipBar.key

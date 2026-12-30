@@ -86,7 +86,7 @@ local function build()
         end
         if not best then
             for _, it in ipairs(g.items) do
-                local loc = it.vendorKey and ns.Vendors and ns.Vendors[it.vendorKey]
+                local loc = it.vendorKey and ns.Database.Places()[it.vendorKey]
                 if loc and loc.exp and loc.exp ~= "" then best = loc.exp; break end
             end
         end
@@ -826,7 +826,7 @@ function RepView:ShowFaction(g)
         local mine = standingFor(g, ns.App.Picked())
         for _, it in ipairs(g.items) do
             if ns.Browser.Owned(it.entry.info) == 0 and it.level > (mine or 0) then
-                text(T.ICON.warn .. " " .. T.CHECK_ALTS, "HousemateSmall", "warn"); break
+                text(T.ICON.warn .. " " .. T.CHAR_REP .. ". " .. T.CHECK_ALTS, "HousemateSmall", "warn"); break
             end
         end
     end
@@ -841,6 +841,7 @@ function RepView:ShowFaction(g)
         face:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y0); face:SetVendor(picked.offer.name, zone)
         text(picked.offer.name, nil, nil, 50)
         text(T.ZoneText(zone) .. (picked.offer.faction and (((zone ~= "") and " · " or "") .. picked.offer.faction) or ""), "HousemateSmall", T.muted, 50)
+        if picked.offer.sellsToAll then text("Who can buy: Both factions", "HousemateSmall", T.muted, 50) end
         y = math.max(y, y0 + 40 + 8)
     end
     if to then for _, line in ipairs(ns.Directions.Lines(to.steps)) do text(line) end end

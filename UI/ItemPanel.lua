@@ -16,6 +16,13 @@ local PREVIEW_H = 230
 ---------------------------------------------------------------------------
 -- Short answers (also used by the catalog tiles). No "you": the result may be an alt's.
 ---------------------------------------------------------------------------
+-- A reputation each character earns alone that the one shown hasn't met yet, or never heard of:
+-- the game then gives no answer, and another character may still have it.
+local function charRep(e)
+    for _, r in ipairs(e and e.requirements or {}) do
+        if r.charSpecific and (r.status == "short" or r.status == "unknown") then return r end
+    end
+end
 -- Returns kind, text, progress (0..1, only for a single counted currency/money/item cost).
 function ItemPanel.Badge(res, kinds)
     if not res then return "neutral", "" end
@@ -31,7 +38,7 @@ function ItemPanel.Badge(res, kinds)
     if res.verdict == "short" and e then
         for _, r in ipairs(e.requirements) do
             if r.status == "short" then
-                if r.kind == "reputation" and r.charSpecific then return "warn", (r.standingText or "Reputation") .. " · " .. T.CHECK_ALTS end
+                if r.kind == "reputation" and r.charSpecific then return "warn", (r.standingText or "Reputation") .. " · " .. T.CHAR_REP end
                 if r.kind == "reputation" then return "restrict", r.standingText or "Reputation" end
                 if r.kind == "renown" or r.kind == "covenant" then return "restrict", r.standingText or "Renown" end
                 if r.kind == "after" then return "restrict", T.AFTER[r.after] end
@@ -51,7 +58,11 @@ function ItemPanel.Badge(res, kinds)
         end
         return "warn", "Short"
     end
-    if res.verdict == "priceOkUnchecked" then return "good", "Price covered" end
+    if res.verdict == "priceOkUnchecked" then
+        local r = charRep(e)
+        if r then return "warn", (r.standingText or "Reputation") .. " · " .. T.CHAR_REP end
+        return "good", "Price covered"
+    end
     return "other", kinds or ""
 end
 
@@ -95,11 +106,12 @@ local function longShort(res)
     for _, r in ipairs(e.requirements) do
         if r.status == "short" then
             -- the faction and standing are in the line below; an alt may have it
-            if r.kind == "reputation" and r.charSpecific then return "warn", T.ICON.warn .. " " .. T.CHECK_ALTS, true end
+            if r.kind == "reputation" and r.charSpecific then return "warn", T.ICON.warn .. " " .. T.CHAR_REP, true end
             local t, brief = reqText(r)
             if t then return "restrict", t, nil, brief end
         end
     end
+    if charRep(e) then return "warn", T.ICON.warn .. " " .. T.CHAR_REP, true end
     for _, c in ipairs(e.costs) do if c.status == "short" then return "warn", priceText(c) end end
     return "warn", "Can't buy yet"
 end
@@ -123,7 +135,10 @@ function ItemPanel.Missing(entry, vendor)
                 if r.status == "short" then
                     add("restrict", lock .. (reqText(r) or r.text or ""))
                     if r.kind == "reputation" or r.kind == "renown" then level = true end
-                    if r.charSpecific then add("warn", T.ICON.warn .. " " .. T.CHECK_ALTS) end
+                    if r.charSpecific then add("warn", T.ICON.warn .. " " .. T.CHAR_REP .. ". " .. T.CHECK_ALTS) end
+                elseif r.status == "unknown" and r.charSpecific then
+                    add("restrict", lock .. reqText(r)); level = true
+                    add("warn", T.ICON.warn .. " " .. T.CHAR_REP .. ". " .. T.CHECK_ALTS)
                 elseif r.status == "unknown" and b == "others" then
                     add("neutral", reqText(r) or r.text) -- can't be checked for this character: say what it asks for
                     if r.kind == "reputation" or r.kind == "renown" then level = true end
@@ -168,7 +183,7 @@ function ItemPanel.Missing(entry, vendor)
     local mine = ns.App.Picked().faction
     if vendor and ns.WontSell(vendor.faction, vendor.zone, mine) and not at.otherFaction and at.offer.name == name then
         for _, z in ipairs(at.offer.zones or {}) do
-            local known = ns.Vendors and ns.Vendors[name .. "|" .. z]
+            local known = ns.Database.Place(name, z)
             local f = at.offer.zoneFaction and at.offer.zoneFaction[z] or (known and ({ A = "Alliance", H = "Horde" })[known.f])
             if z ~= vendor.zone and f ~= vendor.faction then
                 if b == "canNow" then out[#out + 1] = { "good", icon(T.ATLAS.owned) .. "Can Get Now from " .. name .. ", " .. z } end
@@ -430,7 +445,7 @@ local function offerGroups(res, anyOwn)
         if o.kind ~= "note" and not (e.otherFaction and anyOwn) then
             local g
             if o.kind == "vendor" then
-                local sig = { tostring(e.otherFaction), e.otherFaction and o.faction or "", tostring(o.hint), tostring(o.priceHidden) }
+                local sig = { tostring(e.otherFaction), e.otherFaction and o.faction or "", tostring(o.hint) }
                 for _, r in ipairs(e.requirements) do sig[#sig + 1] = (r.kind or "") .. (r.text or "") .. tostring(r.status) end
                 for _, c in ipairs(e.costs) do sig[#sig + 1] = T.CostText(c) .. tostring(c.status) end
                 for _, d in ipairs(o.details or {}) do sig[#sig + 1] = (d.kind or "") .. (d.name or "") end
@@ -441,9 +456,9 @@ local function offerGroups(res, anyOwn)
                     local key = (o.name or "") .. "|" .. z
                     if not g.seen[key] then
                         g.seen[key] = true
-                        local known = ns.Vendors and ns.Vendors[key]
-                        g.places[#g.places + 1] = { name = o.name or "Vendor", zone = z, offer = o, at = #g.places,
-                            faction = (o.zoneFaction and o.zoneFaction[z]) or (known and ({ A = "Alliance", H = "Horde" })[known.f]) or (e.otherFaction and o.faction) or nil }
+                        -- side = whose place it is; faction = who can buy there, nil when both can (the neighborhoods)
+                        local side = (o.zoneFaction and o.zoneFaction[z]) or o.faction
+                        g.places[#g.places + 1] = { name = o.name or "Vendor", zone = z, offer = o, at = #g.places, side = side, faction = not o.sellsToAll and side or nil }
                     end
                 end
             else
@@ -493,10 +508,10 @@ local function howToGet(self, res, isOwned, first, who)
                 end
                 if #now > 0 then g.places = now end
             end
-            for _, p in ipairs(g.places) do if not p.faction or p.faction == me then own[#own + 1] = p end end
+            for _, p in ipairs(g.places) do if not p.side or p.side == me then own[#own + 1] = p end end
             if #own > 0 and #own < #g.places then
                 for _, p in ipairs(g.places) do
-                    if p.faction and p.faction ~= me then local to = ns.WontSell(p.faction, p.zone, me) and others or also; to[#to + 1] = p.name .. (p.zone ~= "" and (", " .. p.zone) or "") end
+                    if p.side and p.side ~= me then local to = p.faction and others or also; to[#to + 1] = p.name .. (p.zone ~= "" and (", " .. p.zone) or "") end
                 end
                 g.places = own
             end
@@ -552,8 +567,8 @@ local function howToGet(self, res, isOwned, first, who)
             if alts then mark = T.ICON.warn .. " " end
             text(self, mark .. t, "HousemateBody", 0, alts and "warn" or (r.status == "short" and "restrict" or nil))
             if alts then
-                -- said here when the chip at the top says something else
-                if not (who and who.chipSays) then text(self, T.CHECK_ALTS, "HousemateSmall", 0, "warn") end
+                -- the first half only when the chip at the top doesn't say it
+                text(self, ((who and who.chipSays) and "" or T.CHAR_REP .. ". ") .. T.CHECK_ALTS, "HousemateSmall", 0, "warn")
                 local names = ItemPanel.AltsWith(who and who.warband, who and who.sx, r)
                 if #names > 0 then text(self, icon(T.ATLAS.owned) .. table.concat(names, ", ") .. (#names > 1 and " have it" or " has it"), "HousemateSmall", 0, "good") end
             end
@@ -577,6 +592,7 @@ local function howToGet(self, res, isOwned, first, who)
                     self.cursor = top + 2
                     text(self, name, "HousemateBody", size + 10)
                     if where ~= "" then text(self, where, "HousemateSmall", size + 10, T.muted) end
+                    if p.offer.sellsToAll then text(self, "Who can buy: Both factions", "HousemateSmall", size + 10, T.muted) end
                 else
                     self.cursor = top + 4
                     text(self, name .. (where ~= "" and ("  |cff" .. T.muted .. where .. "|r") or ""), "HousemateBody", size + 8)
@@ -603,7 +619,6 @@ local function howToGet(self, res, isOwned, first, who)
             text(self, lead .. T.CostText(c) .. mark, "HousemateBody", 0, nil, have)
         end
         if o.hint then text(self, o.hint, "HousemateSmall", 0, T.muted) end
-        if o.priceHidden then text(self, "Price not shown: Blizzard's catalog price is a placeholder", "HousemateSmall", 0, T.muted) end
     end
     if #also > 0 then text(self, "Also sold by " .. table.concat(also, " · "), "HousemateSmall", 0, T.muted) end
     if #others > 0 then
@@ -710,24 +725,11 @@ function ItemPanel:AchievementStart(res, sx)
     end
 end
 
--- Where a recipe vendor stands: every place Housemate knows, by name (built once).
-local vendorPlaces
-local function placesOf(name)
-    if not vendorPlaces then
-        vendorPlaces = {}
-        for key, v in pairs(ns.Vendors or {}) do
-            local n, zone = key:match("^(.-)|(.*)$")
-            if n then vendorPlaces[n] = vendorPlaces[n] or {}; table.insert(vendorPlaces[n], { zone = zone, loc = v }) end
-        end
-        for _, list in pairs(vendorPlaces) do table.sort(list, function(a, b) return a.zone < b.zone end) end
-    end
-    return vendorPlaces[name] or {}
-end
-
 local LEARN = { drop = "a drop", fishing = "fishing", treasure = "a treasure", quest = "a quest", discovery = "a discovery while crafting", auction = "the Auction House" }
 -- The data file's "learn" text as lines a player can read, plus the place of a
 -- recipe vendor. Vendors only the other faction can use come last, labeled.
-function ItemPanel.LearnFrom(learn, prof)
+-- vendors = { { name, zone, mapID, x, y, faction }, ... } (recipe.vendors in the data file)
+function ItemPanel.LearnFrom(learn, prof, vendors)
     local lines, ways, own, other, spot = {}, {}, {}, {}, nil
     local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
     for part in ((learn or "") .. ";"):gmatch("%s*(.-)%s*;") do
@@ -735,17 +737,18 @@ function ItemPanel.LearnFrom(learn, prof)
         local vendor = part:match("^Recipe Vendor: (.-)%s*%(NPC:%d+%)$")
         if trainer then lines[#lines + 1] = "Learn it from " .. ((prof or ""):find("^[AEIOU]") and "an " or "a ") .. (prof or "profession") .. " trainer (" .. trainer:gsub("^The ", "") .. ")"
         elseif vendor then
-            local places = placesOf(vendor)
-            if #places == 0 then own[#own + 1] = vendor end
-            for _, p in ipairs(places) do
-                local f = p.loc.f
+            local known = false
+            for _, p in ipairs(vendors or {}) do if p.name == vendor then
+                known = true
+                local f = p.faction
                 local t = vendor .. (p.zone ~= "" and (", " .. p.zone) or "")
                 if (f == "A" or f == "H") and f ~= mine then other[#other + 1] = t
                 else
                     own[#own + 1] = t
-                    if not spot and p.loc.map and p.loc.x then spot = { loc = p.loc, name = vendor } end
+                    if not spot and p.mapID and p.x then spot = { loc = { map = p.mapID, x = p.x, y = p.y, f = f, pin = p.pin, place = p.place }, name = vendor } end
                 end
-            end
+            end end
+            if not known then own[#own + 1] = vendor end
         elseif LEARN[part] then ways[#ways + 1] = LEARN[part] end
     end
     if #ways > 0 then lines[#lines + 1] = "The recipe comes from " .. table.concat(ways, " or ") end
@@ -755,17 +758,12 @@ function ItemPanel.LearnFrom(learn, prof)
 end
 
 -- How a crafted item is made: profession and skill, where the recipe comes
--- from, and the materials (counts from the game). From the data file, else
--- from Housing Decor Guide's recipe list, which has the materials only.
+-- from, and the materials (counts from the game). From the data file.
 local function crafting(self, entry)
     local rec = ns.Database and ns.Database.Get(entry.recordID)
     rec = rec and rec.recipe
     local mats = {}
     for _, m in ipairs(rec and rec.reagents or {}) do mats[#mats + 1] = { m.id, m.qty, m.name } end
-    if #mats == 0 then
-        local old = ns.Recipes and entry.info.itemID and ns.Recipes[entry.info.itemID]
-        for _, m in ipairs(old and old.r or {}) do mats[#mats + 1] = { m[1], m[2], ns.RecipeMaterialNames and ns.RecipeMaterialNames[m[1]] } end
-    end
     if rec and rec.prof and rec.prof ~= "" then
         rule(self)
         label(self, "recipe", "Recipe")
@@ -777,7 +775,7 @@ local function crafting(self, entry)
             local skill = tonumber(rec.skill)
             text(self, T.ProfessionText(tier .. (skill and skill > 0 and (" (" .. skill .. ")") or "")), "HousemateBody")
         end
-        local lines, spot = ItemPanel.LearnFrom(rec.learn, rec.prof)
+        local lines, spot = ItemPanel.LearnFrom(rec.learn, rec.prof, rec.vendors)
         for _, l in ipairs(lines) do text(self, l, "HousemateSmall", 0, T.muted) end
         -- nowhere else to go: the pin button leads to the recipe vendor
         if spot and not self.pinLoc and owned(entry.info) == 0 then self.pinLoc, self.pinLabel, self.pinName = spot.loc, "Pin Recipe", spot.name end
@@ -836,7 +834,7 @@ function ItemPanel:Render()
     -- the answer, in 1 or 2 chips
     local list, extra = {}, nil
     local altCan = {}
-    local chipSays = false -- the chip already says "Check Alts"
+    local chipSays = false -- the chip already says "Character-specific reputation"
     for _, x in ipairs(w) do
         if x ~= sx and x.res.verdict == "canGet" then altCan[#altCan + 1] = x end
     end
@@ -874,7 +872,8 @@ function ItemPanel:Render()
             local k = (res.best and res.best.offer.kind) or "shop"
             list[#list + 1] = { "tag:" .. k, T.KIND[k] or "Shop" }
         elseif v == "priceOkUnchecked" then
-            list[#list + 1] = { "good", "Price covered" }
+            chipSays = charRep(res.best) ~= nil
+            list[#list + 1] = chipSays and { "warn", T.ICON.warn .. " " .. T.CHAR_REP } or { "good", "Price covered" }
         else
             -- one chip per way to get it, each in its source colour
             local seen = {}
@@ -927,7 +926,7 @@ function ItemPanel:Render()
         local metaFS = text(self, table.concat(meta, " · "), "HousemateSmall", 0, T.muted)
         metaFS:SetWidth(HEAD_W - 70); self.cursor = metaTop + metaFS:GetStringHeight() + 5
         gap(self, 6)
-        patchNote(self, ns.Patches.Name(entry.recordID), metaTop + costFS:GetStringHeight() + 4, chips(self, list))
+        patchNote(self, ns.Database.PatchName(entry.recordID), metaTop + costFS:GetStringHeight() + 4, chips(self, list))
     end)
     self.head:SetHeight(headH + 4); self.head:Show(); self.headLine:Show()
     -- a low window: the picture gets smaller, so the text keeps its room
@@ -1261,7 +1260,7 @@ function ItemPanel.NewSelected(parent)
     function f:SetDecor(entry, width, level, room, vendor)
         self.entry = entry
         local lines, saysLevel = ItemPanel.Missing(entry, vendor)
-        if level then -- Reputation says "Check Alts" beside the progress by character
+        if level then -- Reputation says "Check your other characters" beside the progress by character
             for i = #lines, 1, -1 do if lines[i][2]:find(T.CHECK_ALTS, 1, true) then table.remove(lines, i) end end
         end
         if saysLevel then level = nil end -- said below

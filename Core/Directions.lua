@@ -348,24 +348,20 @@ watch:SetScript("OnEvent", function()
     if f and f:IsShown() and ns.App and ns.App.RequestRefresh then ns.App.RequestRefresh() end
 end)
 
--- Where a vendor stands: Housemate's vendor list, then what you saw yourself
--- at the merchant window, then the same vendor listed under a subzone
--- (e.g. "Shrine of Seven Stars" for "Vale of Eternal Blossoms"), your faction first.
+-- Where a vendor stands: Housemate_Data.lua, then what you saw yourself at the merchant
+-- window, then another place of the same vendor, your faction's first.
 function Directions.VendorLoc(name, zone, faction)
     if not name then return nil end
-    local key = name .. "|" .. (zone or "")
-    local learned = ns.App and ns.App.saved and ns.App.saved.learnedVendors
-    local l = (ns.Vendors and ns.Vendors[key]) or (learned and learned[key])
+    local learned = ns.App and ns.App.saved and ns.App.saved.learnedVendors or {}
+    local l = ns.Database.Place(name, zone) or learned[name .. "|" .. (zone or "")]
     if l then return l end
     -- each neighborhood has its own copy of a vendor, at its own spot
     if zone and ns.Corrections.zoneFaction[zone] then return nil end
     local mine = ({ Alliance = "A", Horde = "H" })[faction or myFaction()]
-    for _, list in ipairs({ ns.Vendors or {}, learned or {} }) do
-        for k, v in pairs(list) do
-            if k:sub(1, #name + 1) == name .. "|" and v.map then
-                if v.f == mine or v.f == "N" or not v.f then return v end
-            end
-        end
+    local function fits(v) return v.map and (v.f == mine or v.f == "N" or not v.f) end
+    for _, v in ipairs(ns.Database.PlacesOf(name)) do if fits(v) then return v end end
+    for k, v in pairs(learned) do
+        if k:sub(1, #name + 1) == name .. "|" and fits(v) then return v end
     end
     return nil -- only the other faction's copy
 end

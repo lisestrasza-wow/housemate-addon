@@ -38,7 +38,7 @@ local HOLIDAYS = { "Feast of Winter Veil", "Hallow's End", "Brewfest", "Lunar Fe
 -- A vendor who comes with several holidays has them all in labels, and in the label.
 function Events.Requirement(note)
     if type(note) ~= "string" then return nil end
-    local tw = note:match("^(.-) Timewalking only")
+    local tw = note:match("^(.-) Timewalking")
     if tw and TIMEWALKING[tw] then return { kind = "timewalking", words = TIMEWALKING[tw], label = tw .. " Timewalking" } end
     local found = {}
     for _, h in ipairs(HOLIDAYS) do if note:find(h, 1, true) then found[#found + 1] = h end end

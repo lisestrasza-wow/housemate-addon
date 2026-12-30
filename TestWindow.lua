@@ -120,7 +120,6 @@ local function offerBlock(e, selected, lines)
         lines[#lines + 1] = costLine(c)
         if c.status == "short" then othersLines(c, lines) end
     end
-    if o.priceHidden then lines[#lines + 1] = "|cffaaaaaaPrice hidden: " .. o.priceHidden .. "|r" end
     for _, n in ipairs(o.notes or {}) do lines[#lines + 1] = "|cffd8cec0" .. n .. "|r" end
 end
 

@@ -14,7 +14,7 @@
 3. **Warband vs. Character-Specific Reputations:** `accountWide = true` means Warband-wide (Renown & Warband reps). `accountWide = false` means legacy character-specific rep—warn players on alts (`"Character-Specific Rep — Check Alts"`) instead of showing a generic red lock.
 
 ## 3. Global Lua Data Schema (`Housemate_Data.lua`)
-`Housemate_Data` is a global table keyed by numeric `decorID`. This is the 12.1.7 export (`export_to_lua.py`). **Until the addon switches over (ETL Part 5), the live file still has the older, smaller schema:** no `patch`, `added_patch`, `alias`, `sellsToAll`, `costs`, `rep`, `gates`, `places`, `note`, and other `tier` names.
+`Housemate_Data` is a global table keyed by numeric `decorID`. This is the 12.1.7 export (`export_to_lua.py`). It is the addon's only source for sellers, prices, requirements, places and recipes, and only `Core/Database.lua` and `Core/Catalog.lua` read it. Never add a correction to the addon: it goes into `manual_overrides` in `housemate.db`, then export again.
 
 - A field marked "or nil" is left out when it has no value. All other fields are always there, and an empty text is `""`.
 - A true/false field marked "true or nil" is never `false`.
@@ -90,12 +90,13 @@ Housemate_Data[decorID] = {
                     y = 37.6,         -- number or nil
                     faction = "A",    -- "A" | "H" | "N", side of the PLACE, not who can buy
                     pin = nil,        -- string or nil, what the pin points at when it isn't the vendor
+                    exp = "Midnight", -- string or nil, expansion the vendor came with
                     place = nil,      -- string or nil, the city or area that spot is in
                     travelNote = { "..." }, -- table of strings or nil
                 }
             },
             event = "",               -- string (Holiday or Timewalking)
-            note = nil,               -- string or nil
+            note = nil,               -- string or nil, more about the source ("Treasure: ..."); several joined with " ; "
             tier = "3_Blizzard_DB2",  -- "1_InGame_Verified"|"2_Manual_Overrides"|"3_Blizzard_DB2"|"4_Wiki_and_MIT_Enriched"
         }
     },
@@ -107,9 +108,12 @@ Housemate_Data[decorID] = {
         learn = "Trainer (Classic)",  -- string
         reagents = {
             { id = 3371, qty = 6, name = "Crystal Vial" }
+        },
+        vendors = {                   -- table or nil, who sells the recipe
+            { name = "...", zone = "...", npcID = 1, mapID = 1, x = 1.0, y = 1.0, faction = "N" } -- plus pin, place, travelNote as in places
         }
     }
 }
 ```
 
-Founder's Point and Razorwind Shores are always two sources, never one source with two places. Other vendors with several spots (Churbro) are one source with several `places`.
+Founder's Point and Razorwind Shores are always two sources, never one source with two places. Other vendors with several spots (Churbro) are one source with several `places`: one card, the picked character's own faction first.

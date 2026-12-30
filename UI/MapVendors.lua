@@ -28,22 +28,22 @@ end
 local function readPlaces()
     places, placesFor, spots = {}, ns.App.catalogVersion, {}
     local byKey = {}
-    for _, v in ipairs(ns.VendorsView.All()) do
-        local loc = v.loc
+    for _, v in ipairs(ns.VendorsView.All()) do for _, at in ipairs(v.places) do
+        local loc = at.loc
         if loc and loc.map and loc.x and loc.y then
-            local key = table.concat({ v.name, loc.map, loc.x, loc.y, v.faction or "" }, "|")
+            local key = table.concat({ v.name, loc.map, loc.x, loc.y, at.faction or "" }, "|")
             local p = byKey[key]
             if not p then
-                p = { name = v.name, zone = v.zone, faction = v.faction, note = v.note, loc = loc, items = {}, seen = {} }
+                p = { name = v.name, zone = at.zone, faction = at.faction, note = v.note, loc = loc, items = {}, seen = {} }
                 byKey[key] = p
                 places[loc.map] = places[loc.map] or {}
                 table.insert(places[loc.map], p)
             end
-            for _, entry in ipairs(v.items) do
+            for _, entry in ipairs(at.items) do
                 if not p.seen[entry] then p.seen[entry] = true; p.items[#p.items + 1] = entry end
             end
         end
-    end
+    end end
 end
 
 -- Every vendor with a known spot: [map ID] = { place, ... }

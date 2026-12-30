@@ -6,15 +6,7 @@ local addonName, ns = ...
 local App = {}
 ns.App = App
 
-App.fixes = ns.Fixes.New({
-    corrections = ns.Corrections,
-    offerFaction = ns.FactionLabels and ns.FactionLabels.offerFaction,
-    vendorFaction = ns.VendorFaction,
-    vendorNotes = ns.VendorNotes,
-    zoneFaction = ns.Corrections and ns.Corrections.zoneFaction,
-    sourceOverrides = ns.SourceOverrides,
-    vendors = ns.Vendors,
-})
+App.fixes = ns.Fixes.New()
 
 -- Two lists for the whole account, { [recordID] = when }:
 --   later     = Saved for Later: decor to get soon. Collected decor stays on it until the player

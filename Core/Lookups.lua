@@ -107,50 +107,19 @@ function Lookups:CurrencyForIcon(path)
     return nil
 end
 
--- Requirements map (Data/RequirementsMap.lua): real IDs per decor, both factions.
--- list = { { "enUS name", id, ... }, ... }. Matched by name; on a non-English
--- client a decor with one entry of that kind uses it (the names are enUS).
-local function fromMap(list, text)
-    if not (list and text) then return nil end
-    local want = norm(text)
-    for _, row in ipairs(list) do
-        if norm(row[1]) == want then return row end
-    end
-    local loc = GetLocale and GetLocale()
-    if #list == 1 and loc and loc ~= "enUS" and loc ~= "enGB" then return list[1] end
-    return nil
-end
-Lookups.FromMap = fromMap
+local function same(a, b) return norm(a) == norm(b) end
 
-function Lookups.MapEntry(recordID)
-    return ns.RequirementsMap and recordID and ns.RequirementsMap[recordID]
-end
-
-local function ids(row)
-    local out = {}
-    for i = 2, #row do out[#out + 1] = row[i] end
-    return out
-end
-
--- Quest / achievement IDs for one decor item: the requirements map first, then
--- the stored dataset. The game answers yes or no for each ID.
+-- Quest / achievement IDs for one decor item, by the title. The game answers yes or no for each ID.
 function Lookups:QuestIDs(recordID, text)
-    local m = Lookups.MapEntry(recordID)
-    local row = m and fromMap(m.q, text)
-    if row then return ids(row) end
-    local stored = ns.StoredReqIDs and ns.StoredReqIDs[recordID]
-    return stored and stored.q or {}
+    return ns.Database.IDsFor(recordID, "quest", text, same)
 end
 
--- Blizzard's catalog sometimes misspells a name the game spells right.
+-- Blizzard sometimes misspells a name the game spells right.
 -- Each alias is a confirmed typo (see Data/Corrections.lua).
 function Lookups:AchievementIDs(recordID, text)
-    local m = Lookups.MapEntry(recordID)
-    local alias = ns.Corrections and ns.Corrections.nameAlias and ns.Corrections.nameAlias[text]
-    local row = m and (fromMap(m.a, text) or (alias and fromMap(m.a, alias)))
-    if row then return ids(row) end
-    local stored = ns.StoredReqIDs and ns.StoredReqIDs[recordID]
-    return stored and stored.a or {}
+    local ids = ns.Database.IDsFor(recordID, "achievement", text, same)
+    local alias = ns.Corrections.nameAlias[text]
+    return #ids == 0 and alias and ns.Database.IDsFor(recordID, "achievement", alias, same) or ids
 end
 
 return Lookups

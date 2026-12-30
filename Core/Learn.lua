@@ -145,7 +145,7 @@ local function scan()
         for id, l in pairs(saved.learned) do
             if l.vendor == vendor then
                 local e = ns.Catalog.entries[id]
-                if e then e.fixed = ns.App.fixes:Apply(id, e.read, e.info.itemID, e.info.name) end
+                if e then e.fixed = ns.App.fixes:Apply(id, e.read) end
             end
         end
         ns.App.catalogVersion = (ns.App.catalogVersion or 0) + 1

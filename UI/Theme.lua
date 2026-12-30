@@ -280,7 +280,8 @@ Theme.KIND = { vendor = "Vendor", quest = "Quest", achievement = "Achievement", 
     shop = "Shop", promotion = "Promotion" }
 Theme.REQ = { reputation = "Faction", renown = "Renown", achievement = "Achievement", quest = "Required Quest", class = "Class", race = "Race", endeavor = "Endeavor", covenant = "Covenant" }
 -- A reputation each character earns separately, not reached by the one shown.
-Theme.CHECK_ALTS = "Character-Specific Rep — Check Alts"
+Theme.CHAR_REP = "Character-specific reputation"
+Theme.CHECK_ALTS = "Check your other characters"
 -- Decor a vendor sells only after you got it once: the short word, and the line.
 Theme.AFTER = { treasure = "Treasure", promotion = "Promotion", epic = "Epic Edition" }
 function Theme.AfterText(r)
@@ -444,6 +445,10 @@ function Theme.Portrait(parent, size)
     function p:SetVendor(name, zone, try)
         local id = ns.VendorPortraits.npc[name or ""]
         if type(id) == "table" then id = id[zone or ""] or select(2, next(id)) end
+        if not id then
+            local known = ns.Database.Place(name, zone)
+            id = known and known.npcID
+        end
         self.npc = id
         local display = id and Theme.VendorFace(id)
         -- the first time, the game may need a moment to look an NPC up

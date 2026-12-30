@@ -89,18 +89,13 @@ local function facts(entry)
             local quest = o.requiredQuest or (o.noteReq and o.noteReq:match("^Requires the quest ([^,]+)"))
             if quest then f.kinds.quest = true; f.needs.quest = quest end
             if o.requiredAchievement then f.kinds.achievement = true; f.needs.achievement = o.requiredAchievement end
+            if o.after == "promotion" then f.kinds.promotion = true end
+            -- the Source filter has no row for these: the chest it's in, else a drop
+            local chest = (o.hint or ""):match("Treasure: ([^\n]+)")
+            if chest and o.kind ~= "vendor" then f.kinds.treasure = true; f.needs.treasure = chest
+            elseif o.kind == "activity" or o.kind == "creature" or o.kind == "item" then f.kinds.drop = true; f.needs.drop = o.name end
         end
-        local rec = ns.Recipes and entry.info.itemID and ns.Recipes[entry.info.itemID]
-        if f.kinds.profession and not next(f.profs) and rec then f.profs[rec.p] = true end
-        -- the data file adds the ways to get it that Blizzard's catalog text leaves out
-        local more = ns.Database.Kinds(entry.recordID)
-        for k, s in pairs(more) do
-            if f.kinds[k] or (k == "promotion" and f.kinds.shop) then more[k] = nil
-            else
-                f.kinds[k] = true
-                if s.name and s.name ~= "" then f.sources[#f.sources + 1] = s.name:lower() end
-            end
-        end
+        if f.kinds.shop then f.kinds.promotion = nil end
         local prof = ns.Database.Profession(entry.recordID)
         if prof and f.kinds.profession and not next(f.profs) then f.profs[prof] = true end
         f.cost.gold = goldOnly(entry) or nil
@@ -132,13 +127,13 @@ local function facts(entry)
             if f.kinds[k] then f.order[#f.order + 1] = k end
         end
         for k, name in pairs(f.needs) do f.tipFor[k] = (T.KIND[k] or k) .. ": " .. name; f.sources[#f.sources + 1] = name:lower() end
-        for k, s in pairs(more) do
-            if not f.tipFor[k] then
-                f.tipFor[k] = (T.KIND[k] or k) .. ((s.name or "") ~= "" and (": " .. s.name) or "") .. ((s.zone or "") ~= "" and (", " .. s.zone) or "")
-            end
-        end
         local fac, anyNeutral = nil, false
-        for _, o in ipairs(entry.fixed.offers or {}) do
+        -- the seller named in the tooltip is one you can buy from, when there is one
+        local ordered, me = {}, UnitFactionGroup("player")
+        for _, own in ipairs({ true, false }) do
+            for _, o in ipairs(entry.fixed.offers or {}) do if (not o.faction or o.faction == me) == own then ordered[#ordered + 1] = o end end
+        end
+        for _, o in ipairs(ordered) do
             if o.kind ~= "note" then
                 local k = o.kind
                 if not f.tipFor[k] then
@@ -151,19 +146,13 @@ local function facts(entry)
                     if req then f.tipFor.event = req.label or o.availability end
                 end
                 local of = o.faction
-                if not of and o.zoneFaction then
+                if not of and o.zoneFaction and not o.sellsToAll then -- a neighborhood sells to both
                     for _, zf in pairs(o.zoneFaction) do if of and zf ~= of then of = "mixed" else of = zf end end
                 end
                 if not of or of == "mixed" then anyNeutral = true
                 elseif fac and fac ~= of then anyNeutral = true
                 else fac = of end
             end
-        end
-        -- Blizzard's catalog text leaves out the other faction's sellers, so add the
-        -- stored ones: the answer is the same whichever character is reading it.
-        local stored = ns.FactionLabels and ns.FactionLabels.offerFaction
-        for _, of in pairs(stored and stored[entry.recordID] or {}) do
-            if fac and fac ~= of then anyNeutral = true else fac = of end
         end
         f.factionOnly = (not anyNeutral) and fac or nil
         f.side = f.factionOnly or "both"
@@ -201,7 +190,7 @@ local function activeFilters()
     local function add(key, test) if groupActive(key) then list[#list + 1] = { key = key, test = test } end end
     add("side", function(f) return picks.side[f.side] end)
     add("size", function(_, e) return picks.size[e.info.size] end)
-    add("patch", function(_, e) return picks.patch[ns.Patches.Of(e.recordID) or 0] end)
+    add("patch", function(_, e) return picks.patch[ns.Database.PatchOf(e.recordID) or 0] end)
     add("cost", function(f) return anyOf(picks.cost, f.cost) end)
     add("source", function(f) return anyOf(picks.source, f.kinds) or picks.source.event and f.event end)
     add("prof", function(f) return anyOf(picks.prof, f.profs) end)
@@ -247,7 +236,7 @@ local function sortRank(entry)
         if p and (b == "close" or b == "cantYet") then return 1000 - math.floor(p * 999) end
         return 2000
     end
-    if sortBy == "newest" then return ns.Patches.Of(entry.recordID) or 99 end -- 1 = the newest patch
+    if sortBy == "newest" then return ns.Database.PatchOf(entry.recordID) or 99 end -- 1 = the newest patch
     local f = facts(entry)
     if sortBy == "expansion" then
         local order, best = Browser.expansionOrder or {}, 99
@@ -307,7 +296,7 @@ local function results()
                 if isOwned then plus(counts.ownedSize, info.size) end
             end
             if not miss or miss == "patch" then
-                local p = ns.Patches.Of(entry.recordID)
+                local p = ns.Database.PatchOf(entry.recordID)
                 plus(counts.patch, p)
                 if isOwned then plus(counts.ownedPatch, p) end
             end
@@ -585,7 +574,7 @@ local function computeStatic()
             for p in pairs(f.profs) do staticCounts.prof[p] = true end
             for k in pairs(f.cost) do staticCounts.cost[k] = (staticCounts.cost[k] or 0) + 1 end -- also their order
             for id in pairs(f.tags) do staticCounts.tags[id] = true end
-            local p, s = ns.Patches.Of(entry.recordID), entry.info.size
+            local p, s = ns.Database.PatchOf(entry.recordID), entry.info.size
             if p then staticCounts.patch[p] = true end
             if s then staticCounts.size[s] = true end
         end
@@ -708,7 +697,7 @@ local function buildSide(counts)
     -- the patch that added the decor, newest first
     local function patchSection()
         header("Patch", "Patch")
-        for i, name in ipairs(collapsed.Patch and {} or ns.Patches.NAMES) do
+        for i, name in ipairs(collapsed.Patch and {} or ns.Database.Patches()) do
             local have, total = counts.ownedPatch[i] or 0, counts.patch[i] or 0
             if staticCounts.patch[i] then
                 sidebar:Row({ text = name, owned = have, total = total, on = isOn("patch", i), onClick = function() toggle("patch", i) end,
@@ -791,7 +780,7 @@ function Browser.BuildFilterChips()
     end
     for p in pairs(Browser.filters.prof or {}) do picks[#picks + 1] = { text = p, prof = p, off = function() Browser.filters.prof[p] = nil end } end
     for s in pairs(Browser.filters.size or {}) do picks[#picks + 1] = { text = T.SIZE and T.SIZE[s] or tostring(s), icon = T.TagIcon(s), off = function() Browser.filters.size[s] = nil end } end
-    for p in pairs(Browser.filters.patch or {}) do picks[#picks + 1] = { text = "Patch " .. ns.Patches.NAMES[p], off = function() Browser.filters.patch[p] = nil end } end
+    for p in pairs(Browser.filters.patch or {}) do picks[#picks + 1] = { text = "Patch " .. ns.Database.Patches()[p], off = function() Browser.filters.patch[p] = nil end } end
     for _, g in ipairs(tagGroups) do
         for id in pairs(Browser.filters[g.groupName] or {}) do
             local name

@@ -212,7 +212,7 @@ local function evaluateOffer(offer, lookups, snap, recordID, unlock, owned)
         local r = { kind = "endeavor", text = offer.endeavor, status = "unknown" }
         local m = snap.endeavor and snap.endeavor(offer.endeavorID, recordID)
         if m == true then r.status = "met" elseif m == false then r.status = "short" end
-        r.endeavorID, r.milestone = offer.endeavorID, ns.Corrections.decorMilestone[recordID or 0]
+        r.endeavorID, r.milestone = offer.endeavorID, offer.milestone
         e.requirements[#e.requirements + 1] = r
     end
     -- a condition from the vendor's note we can't check ourselves
@@ -256,7 +256,7 @@ local function evaluateOffer(offer, lookups, snap, recordID, unlock, owned)
     -- a neighborhood vendor sells to both; when your own faction's sells it too, that one comes first
     local foreign = offer.faction ~= nil and snap.faction ~= nil and offer.faction ~= snap.faction
     e.otherFaction = foreign and not offer.sellsToAll
-    e.farSide = foreign and offer.sellsToAll or nil
+    e.farSide = offer.sellsToAll and offer.side ~= nil and snap.faction ~= nil and offer.side ~= snap.faction or nil
     -- The game won't report another faction's reputation (or the like) to this
     -- character. The offer is already "other faction", so say that, not "unknown".
     if e.otherFaction then

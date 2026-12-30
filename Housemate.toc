@@ -1,7 +1,7 @@
 ## Interface: 120107
 ## Title: Housemate
 ## Notes: Test build. /housemate or /hmate opens the window.
-## Version: 0.44.1-dev
+## Version: 0.45.0-dev
 ## Author: Lise
 ## IconTexture: Interface\AddOns\Housemate\Media\housemate_64
 ## AddonCompartmentFunc: Housemate_OnAddonCompartmentClick
@@ -12,23 +12,11 @@ Libs\LibStub\LibStub.lua
 Libs\LibLiseUI-1.0\LibLiseUI-1.0.xml
 Housemate_Data.lua
 Data\Corrections.lua
-Data\FactionLabels.lua
-Data\VendorFaction.lua
-Data\AlsoSoldBy.lua
-Data\Recipes.lua
-Data\Vendors.lua
-Data\SourceOverrides.lua
 Data\Timelines.lua
 Data\Travel.lua
 Data\Places.lua
-Data\ItemRequirements.lua
-Data\RequirementsMap.lua
 Data\QuestStarts.lua
-Data\PurchaseLimits.lua
-Data\VendorFixes.lua
-Data\Prices.lua
 Data\VendorPortraits.lua
-Data\Patches.lua
 Core\Database.lua
 Core\SourceReader.lua
 Core\Lookups.lua

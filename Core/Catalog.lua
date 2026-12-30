@@ -59,6 +59,7 @@ function Catalog.Read(onDone)
             if i <= #results then C_Timer.After(0.03, step)
             else
                 searcher = nil -- read once per session: let the game free it
+                Catalog.AddHidden()
                 Catalog.ready, Catalog.reading = true, false
                 if onDone then onDone() end
             end
@@ -68,12 +69,27 @@ function Catalog.Read(onDone)
     C_Timer.After(0.4, function() collect(1) end)
 end
 
+-- Decor the game's catalog search leaves out (raid trophies, shop and event decor), but that
+-- Housemate_Data has: asked for one by one. Without an answer, the name and icon come from its item.
+function Catalog.AddHidden()
+    for id, d in pairs(Housemate_Data or {}) do
+        if type(id) == "number" and not Catalog.entries[id] then
+            local ok, info = pcall(catalog.GetCatalogEntryInfoByRecordID, Enum.HousingCatalogEntryType.Decor, id)
+            if not (ok and info and info.name and info.name ~= "") then
+                info = { recordID = id, name = d.name, itemID = d.itemID, sourceText = "",
+                    iconTexture = d.itemID and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(d.itemID) or nil }
+            end
+            Catalog.Add(info)
+        end
+    end
+end
+
 -- Store one catalog entry, read and corrected (not yet evaluated).
 function Catalog.Add(info)
     local id = info.recordID or (info.entryID and info.entryID.recordID)
     if not id then return nil end
     local read = ns.SourceReader.Read(info.sourceText or "")
-    local e = { recordID = id, info = info, read = read, fixed = ns.App.fixes:Apply(id, read, info.itemID, info.name) }
+    local e = { recordID = id, info = info, read = read, fixed = ns.App.fixes:Apply(id, read) }
     Catalog.entries[id] = e
     if info.name then Catalog.byName[info.name:lower()] = id end
     return e
@@ -103,7 +119,7 @@ function Catalog.Interest(lookups, version)
         if not s then s = {}; seen[list] = s end
         if not s[id] then s[id] = true; list[#list + 1] = id end
     end
-    for id, e in pairs(Catalog.entries) do
+    for _, e in pairs(Catalog.entries) do
         for _, o in ipairs(e.fixed.offers or {}) do
             for _, p in ipairs(o.cost or {}) do
                 if p.type == "currency" then add(cur, p.id) elseif p.type == "item" then add(items, p.id) end
@@ -122,10 +138,6 @@ function Catalog.Interest(lookups, version)
             for _, q in ipairs(o.reqQuestIDs or {}) do add(quests, q) end
             if o.kind == "quest" then for _, q in ipairs(o.ids or {}) do add(quests, q) end end
         end
-        local m = ns.RequirementsMap and ns.RequirementsMap[id]
-        for _, row in ipairs(m and m.q or {}) do for i = 2, #row do add(quests, row[i]) end end
-        local stored = ns.StoredReqIDs and ns.StoredReqIDs[id]
-        for _, q in ipairs(stored and stored.q or {}) do add(quests, q) end
     end
     interest, interestFor = { currencies = cur, items = items, factions = facs, majors = majors, quests = quests }, version
     return interest
@@ -147,6 +159,7 @@ end
 function Search.Offer(out, o, zone)
     local function add(t) if type(t) == "string" and t ~= "" then out[#out + 1] = t end end
     if o.kind ~= "note" then add(o.name) end
+    add(o.alias)
     for _, z in ipairs(zone and { zone } or o.zones or {}) do
         add(z)
         local _, title = ns.Endeavor.ForVendor(o.name, z)
