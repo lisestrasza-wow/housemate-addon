@@ -144,6 +144,9 @@ both({ 2509 }, plus(smA, tokka, gate), plus(smH, tokka, gate))
 -- Neighborhoods and the Darkmoon Faire
 Alliance[2352] = { s(SW:format("Founder's Point"), 2352) }
 Horde[2351] = { s("Orgrimmar: portal to Razorwind Shores", 2351) }
+-- the other faction's neighborhood: there's no portal, but a house there can be reached from the Housing Dashboard
+Alliance[2351] = { s("Housing Dashboard: teleport to your house in Razorwind Shores", 2351) }
+Horde[2352] = { s("Housing Dashboard: teleport to your house in Founder's Point", 2352) }
 Alliance[407] = { s("Elwynn Forest, near Goldshire: Darkmoon Faire portal", 407) }
 Horde[407] = { s("Mulgore, near Thunder Bluff: Darkmoon Faire portal", 407) }
 

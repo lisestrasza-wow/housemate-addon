@@ -25,13 +25,15 @@ end
 Live.g = {
     who = function()
         local name, realm = safe(UnitFullName, "player")
-        realm = realm or safe(GetNormalizedRealmName)
-        if not name then return nil end
+        -- right after login the game can answer with an empty realm: that would save the character twice
+        if not realm or realm == "" then realm = safe(GetNormalizedRealmName) end
+        if not realm or realm == "" then realm = (safe(GetRealmName) or ""):gsub("[%s%-]", "") end
+        if not name or realm == "" then return nil end
         local _, class = safe(UnitClass, "player")
         local _, _, race = safe(UnitRace, "player")
         local covenant = safe(C_Covenants and C_Covenants.GetActiveCovenantID)
         local covenantRenown = safe(C_CovenantSanctumUI and C_CovenantSanctumUI.GetRenownLevel)
-        return { covenant = covenant, covenantRenown = covenantRenown, key = name .. "-" .. (realm or "?"), name = name, realm = realm,
+        return { covenant = covenant, covenantRenown = covenantRenown, key = name .. "-" .. realm, name = name, realm = realm,
                  faction = safe(UnitFactionGroup, "player"), class = class, race = race }
     end,
     time = function() return time() end,

@@ -13,6 +13,7 @@ ns.Places = {
     ["Auchindoun, Talador"] = 535, -- Talador
     ["Blackrock Depths"] = 32, -- Searing Gorge
     ["Blackrock Spire"] = 36, -- Burning Steppes
+    ["Bizmo's Brawlpub"] = 84, -- Stormwind City
     ["Boralus Harbor"] = 1161, -- Boralus
     ["Brawl'gar Arena"] = 85, -- Orgrimmar
     ["Chamber of Heart"] = 1473,

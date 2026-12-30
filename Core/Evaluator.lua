@@ -253,7 +253,10 @@ local function evaluateOffer(offer, lookups, snap, recordID, unlock, owned)
         if r.status == "short" then short = true elseif r.status == "unknown" then unknownReq = true end
     end
     e.hasPrice = #e.costs > 0
-    e.otherFaction = offer.faction ~= nil and snap.faction ~= nil and offer.faction ~= snap.faction
+    -- a neighborhood vendor sells to both; when your own faction's sells it too, that one comes first
+    local foreign = offer.faction ~= nil and snap.faction ~= nil and offer.faction ~= snap.faction
+    e.otherFaction = foreign and not offer.sellsToAll
+    e.farSide = foreign and offer.sellsToAll or nil
     -- The game won't report another faction's reputation (or the like) to this
     -- character. The offer is already "other faction", so say that, not "unknown".
     if e.otherFaction then
@@ -320,7 +323,7 @@ function Evaluator.Evaluate(fixed, lookups, snap, owned)
     for _, v in ipairs(order) do
         local best
         for _, e in ipairs(mine) do
-            if e.status == v and (not best or (v == VERDICT.SHORT and shortfall(e) < shortfall(best))) then
+            if e.status == v and (not best or (v == VERDICT.SHORT and shortfall(e) < shortfall(best)) or (best.farSide and not e.farSide and (v ~= VERDICT.SHORT or shortfall(e) == shortfall(best)))) then
                 best = e
             end
         end

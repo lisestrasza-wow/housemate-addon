@@ -12,32 +12,14 @@ local SIDE_W, DETAIL_W, CARD_H, GAP, THUMB = 240, 400, 168, 12, 44
 local show = nil  -- nil = all, or a status key (same as Catalog)
 local factions = {} -- none picked = all (same as Catalog)
 local eventFilter = {}
-local localExp = {} -- "World Events" and "Other" (not Blizzard expansions) are local to this tab
+local hoods = {} -- the neighborhoods picked
+local endeavors = {} -- [endeavor ID] = true for the ones picked
+local HOODS = { "Founder's Point", "Razorwind Shores" }
+local HOOD_ICON = "housing-map-plot-player-house" -- your house on the game's own neighborhood map
+local expPicks = {} -- [expansion name] = true, also "World Events" and "Other"
 local openSide = { Expansion = true } -- [section] = true while unfolded; Status (always) and Expansion start open
 
--- Expansion picks are shared with the Catalog tab (Blizzard's Expansion tags).
 local function norm(n) return (n or ""):lower():gsub("^the ", "") end
-local function expTagID(name)
-    local g = ns.Browser.expansionGroup
-    for _, t in pairs(g and g.tags or {}) do if t.tagName and norm(t.tagName) == norm(name) then return t.tagID end end
-    return nil
-end
-local function expPicked()
-    local f = ns.Browser.filters.Expansion
-    return (f and next(f)) or next(localExp)
-end
-local function expIsOn(name)
-    if name == "Other" or name == "World Events" then return localExp[name] == true end
-    local id = expTagID(name)
-    return id and ns.Browser.filters.Expansion and ns.Browser.filters.Expansion[id] or false
-end
-local function expToggle(name)
-    if name == "Other" or name == "World Events" then localExp[name] = (not localExp[name]) or nil; return end
-    local id = expTagID(name)
-    if not id then return end
-    ns.Browser.filters.Expansion = ns.Browser.filters.Expansion or {}
-    ns.Browser.filters.Expansion[id] = (not ns.Browser.filters.Expansion[id]) or nil
-end
 
 ---------------------------------------------------------------------------
 -- Data: every vendor in the catalog, with its decor
@@ -88,12 +70,19 @@ function VendorsView.All()
                         all[#all + 1] = v
                     end
                     if not v.seen[entry.recordID] then v.seen[entry.recordID] = true; v.items[#v.items + 1] = entry end
+                    v.words = v.words or {}; ns.Search.Offer(v.words, o, z)
                 end
             end
         end
     end
     for _, v in ipairs(all) do
         table.sort(v.items, function(a, b) return (a.info.name or "") < (b.info.name or "") end)
+        local req = v.note and ns.Events.Requirement(v.note)
+        for _, label in ipairs(req and (req.labels or { req.label }) or {}) do v.words[#v.words + 1] = label end
+        for _, entry in ipairs(v.items) do v.words[#v.words + 1] = entry.info.name end
+        local seen, words = {}, {} -- the same zone and faction come back for every decor
+        for _, w in ipairs(v.words) do if not seen[w] then seen[w] = true; words[#words + 1] = w end end
+        v.words = words
     end
     return all
 end
@@ -107,15 +96,40 @@ local function build()
     for _, t in pairs(g and g.tags or {}) do if t.tagName then expOrder[t.tagName] = t.orderIndex or 50 end end
 end
 
+-- The other faction's vendor: you can look, but not buy.
+local function barred(v)
+    local mine = ns.App.Picked()
+    return ns.WontSell(v.faction, v.zone, mine and mine.faction)
+end
+
+-- The faction a vendor sells to. Neighborhood vendors sell to both.
+local function sideOf(v)
+    return not ns.Corrections.sellsToAll[v.zone or ""] and v.faction or "Neutral"
+end
+
+-- Does this vendor belong under the Status row picked? The other faction's vendors are
+-- always under "Horde Only" / "Alliance Only", also when you have everything they sell.
+local function fits(v, status)
+    return T.StatusFits(show, status) or (show == "otherSide" and barred(v))
+end
+
+-- One decor's status at this vendor. The same decor can still be Can Get Now at one of yours: Catalog says that.
+function VendorsView.StatusAt(v, entry)
+    local b = ns.Browser.Bucket(entry)
+    if b ~= "collected" and barred(v) then return "otherSide" end
+    if b ~= "collected" and ns.Endeavor.Away(v.name, v.zone) then return "cantYet" end -- not there now
+    return b
+end
+
 -- Per vendor, for the character picked in the top bar.
 -- A vendor's status is its best one: Collected (all), else Can get now, Close,
--- Can't get yet, Others, so each vendor counts once and the counts add up.
+-- Can't Get Yet, the other faction's, Others, so each vendor counts once and the counts add up.
 local function stats(v)
     local total, ownedN, n = #v.items, 0, { canNow = 0, close = 0, cantYet = 0, others = 0 }
     for _, entry in ipairs(v.items) do
         if ns.Browser.Owned(entry.info) > 0 then ownedN = ownedN + 1
         else
-            local b = ns.Browser.Bucket(entry)
+            local b = VendorsView.StatusAt(v, entry)
             n[b] = (n[b] or 0) + 1
         end
     end
@@ -167,6 +181,12 @@ function VendorsView.Create(parent, tabsFrame)
     det.sub:SetWidth(DETAIL_W - 28 - 58 - DET_X); det.sub:SetJustifyH("LEFT")
     det.where = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.where:SetPoint("TOPLEFT", det.sub, "BOTTOMLEFT", 0, -7)
     det.where:SetJustifyH("LEFT"); det.where:SetWidth(DETAIL_W - 28 - DET_X)
+    -- the Endeavor or event the vendor needs, with the badge from the cards
+    det.evIcon = det:CreateTexture(nil, "OVERLAY"); det.evIcon:SetSize(18, 18); det.evIcon:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", 0, -5)
+    det.ev = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.ev:SetJustifyH("LEFT")
+    det.now = T.NowBadge(det)
+    det.when = det:CreateFontString(nil, "OVERLAY", "HousemateMuted"); det.when:SetPoint("TOPLEFT", det.ev, "BOTTOMLEFT", 0, -4)
+    det.when:SetJustifyH("LEFT"); det.when:SetWidth(DETAIL_W - 28 - DET_X - 24)
     det.spot = det:CreateFontString(nil, "OVERLAY", "HousemateBody"); det.spot:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", 0, -6)
     det.spot:SetJustifyH("LEFT"); det.spot:SetWidth(DETAIL_W - 28 - DET_X - 112); T.TextColor(det.spot, "muted")
     det.copyName = T.CopyButton(det); det.copyName:SetPoint("TOPRIGHT", -14, -16)
@@ -183,7 +203,7 @@ function VendorsView.Create(parent, tabsFrame)
     scroll:SetPoint("TOPLEFT", det.label, "BOTTOMLEFT", 0, -6)
     scroll:SetPoint("BOTTOMRIGHT", -26, 52)
     det.list = CreateFrame("Frame", nil, scroll); det.list:SetSize(DETAIL_W - 50, 10)
-    scroll:SetScrollChild(det.list)
+    scroll:SetScrollChild(det.list); det.scroll = scroll
     det.rows = {}
     det.later = T.Button(det, "", 190); det.later:SetPoint("BOTTOMLEFT", 14, 14)
     det.track = T.Button(det, "Pin Vendor", 120); det.track:SetPoint("LEFT", det.later, "RIGHT", 8, 0)
@@ -245,7 +265,10 @@ local function card(row, i)
         c.thumbs[t] = th
     end
     c.pill = T.Pill(c); c.pill:SetPoint("BOTTOMLEFT", 12, 20)
-    c.pillSub = c:CreateFontString(nil, "OVERLAY", "HousemateMuted"); c.pillSub:SetJustifyH("LEFT"); c.pillSub:SetWordWrap(false)
+    -- when the vendor is there (Endeavor, holiday, Timewalking) or who can buy, with its icon
+    c.pillSub = c:CreateFontString(nil, "OVERLAY", "HousemateBody"); c.pillSub:SetJustifyH("LEFT"); c.pillSub:SetWordWrap(false)
+    c.subIcon = c:CreateTexture(nil, "OVERLAY"); c.subIcon:SetSize(18, 18)
+    c.now = T.NowBadge(c)
     c.bar = T.Bar(c, 4); c.bar:SetPoint("BOTTOMLEFT", 10, 8); c.bar:SetPoint("BOTTOMRIGHT", -10, 8)
     c:SetScript("OnEnter", function(s)
         if not (s.v and VendorsView.selected == s.v) then T.CardState(s, "hover") end
@@ -278,8 +301,7 @@ function VendorsView:InitRow(row, d)
         c:ClearAllPoints(); c:SetSize(w, CARD_H); c:SetPoint("TOPLEFT", (i - 1) * (w + GAP), 0)
         local total, ownedN, st, stN, n = stats(v)
         local nameX
-        if v.faction and T.HasAtlas(T.ATLAS[v.faction] or "") then c.fac:SetAtlas(T.ATLAS[v.faction]); c.fac:Show()
-        elseif v.note and ns.Events.Requirement(v.note) and T.HasAtlas(T.ATLAS.clock) then c.fac:SetAtlas(T.ATLAS.clock); c.fac:Show()
+        if sideOf(v) ~= "Neutral" and T.HasAtlas(T.ATLAS[sideOf(v)] or "") then c.fac:SetAtlas(T.ATLAS[sideOf(v)]); c.fac:Show()
         else c.fac:Hide() end
         c.face:SetVendor(v.name, v.zone)
         c.name:ClearAllPoints(); c.name:SetPoint("TOPLEFT", TEXT_X + (c.fac:IsShown() and 20 or 0), -13); c.name:SetPoint("RIGHT", c.owned, "LEFT", -8, 0)
@@ -294,23 +316,63 @@ function VendorsView:InitRow(row, d)
         for t = 1, 8 do
             local th, entry = c.thumbs[t], v.items[t]
             if entry and 12 + t * (THUMB + 6) < w - 6 then
-                th:SetDecor(entry, (ns.Browser.Bucket(entry))); th:Show()
+                th:SetDecor(entry, VendorsView.StatusAt(v, entry)); th:Show()
             else
                 th:Hide()
             end
         end
         local on, est = eventOn(v)
-        T.SetPill(c.pill, st, st ~= "collected" and stN or nil)
-        local sub = ""
-        if v.note then
+        local off = barred(v)
+        if off then st = "otherSide" end
+        T.SetPill(c.pill, st, not off and st ~= "collected" and stN or nil)
+        local sub, short, pic, live, away = "", nil, nil, on == true, nil
+        local eid, title = ns.Endeavor.ForVendor(v.name, v.zone)
+        if eid then
+            local now = ns.Endeavor.At(v.zone)
+            live = now ~= nil and now.id == eid
+            sub, short, pic = "Endeavor: " .. title, title, T.EndeavorIcon(eid)
+            local zone, there = ns.Endeavor.Where(v.name, v.zone)
+            if there then away = T.Color(T.muted, "Active in " .. zone); sub, short = sub .. "  " .. away, title .. "  " .. away end
+        elseif v.note then
             local req = ns.Events.Requirement(v.note)
-            sub = (req and req.label or v.note) .. (on == false and ", not on now" or (on and est and est.ends and (", until " .. ns.Events.FormatTime(est.ends)) or ""))
+            if live or req and req.labels then short = est and est.label end
+            sub = (est and est.label or v.note) .. (on and est and est.ends and ", until " .. ns.Events.FormatDay(est.ends) or "")
         end
         local races = ns.Corrections.vendorRace[v.name]
-        if races then sub = ns.RaceNames(races) .. " only" end
-        c.pillSub:SetText(sub)
-        local last = T.MorePills(c, st, n, w - 24 - (sub ~= "" and c.pillSub:GetUnboundedStringWidth() + 10 or 0))
-        c.pillSub:ClearAllPoints(); c.pillSub:SetPoint("LEFT", last, "RIGHT", 8, 0); c.pillSub:SetPoint("RIGHT", c, "BOTTOMRIGHT", -10, 31)
+        if v.note and not eid then pic = est and T.EventIcon(est.label) or nil end
+        if races then sub, short, pic, live = ns.RaceNames(races) .. " only", nil, nil, false end
+        local badge = live and c.now:GetWidth() + 8 or 0
+        -- where it doesn't fit: a smaller font first, then only the name of the Endeavor or event
+        local room = w - 24 - c.pill:GetWidth() - 18 - (pic and 23 or 0) - badge
+        c.pillSub:SetFontObject("HousemateBody"); c.pillSub:SetText(sub)
+        if c.pillSub:GetUnboundedStringWidth() > room then c.pillSub:SetFontObject("HousemateSmall") end
+        if short and c.pillSub:GetUnboundedStringWidth() > room then c.pillSub:SetText(short) end
+        if away and c.pillSub:GetUnboundedStringWidth() > room then c.pillSub:SetText(away) end -- the icon says which Endeavor
+        local last = T.MorePills(c, st, n, w - 24 - (sub ~= "" and c.pillSub:GetUnboundedStringWidth() + 10 + (pic and 23 or 0) + badge or 0))
+        c.subIcon:SetShown(pic ~= nil)
+        if pic then
+            T.SetIcon(c.subIcon, pic)
+            c.subIcon:ClearAllPoints(); c.subIcon:SetPoint("LEFT", last, "RIGHT", 10, 0)
+        end
+        c.pillSub:ClearAllPoints(); c.pillSub:SetPoint("LEFT", last, "RIGHT", pic and 33 or 10, 0)
+        local left = 12 + c.pill:GetWidth() + (pic and 33 or 10) + badge + 10
+        for _, p in ipairs(c.more) do if p:IsShown() then left = left + 6 + p:GetWidth() end end
+        if away and c.pillSub:GetUnboundedStringWidth() > w - left then -- the status keeps its icon and number: where to go says more
+            local before = c.pill:GetWidth()
+            T.SetPill(c.pill, st, not off and st ~= "collected" and stN or nil, nil, "")
+            left = left - before + c.pill:GetWidth()
+            if c.pillSub:GetUnboundedStringWidth() > w - left then c.pillSub:SetText("") end -- half of it would read as "Active"
+        end
+        c.pillSub:SetWidth(math.max(1, math.min(c.pillSub:GetUnboundedStringWidth() + 1, w - left)))
+        c.now:SetShown(live); c.now:ClearAllPoints(); c.now:SetPoint("LEFT", c.pillSub, "RIGHT", 8, 0)
+        if live and w - left < 40 then -- no room for words: the badge stays, with the icon if it fits
+            c.pillSub:SetText("")
+            local keep = left - badge - 10 - 10 + 8 + badge <= w
+            c.subIcon:SetShown(pic ~= nil and keep)
+            c.now:SetPoint("LEFT", last, "RIGHT", pic and keep and 34 or 6, 0)
+            -- still too wide: the status keeps its icon and number
+            if left - (pic and 33 or 10) - 10 - 2 > w - 4 then T.SetPill(c.pill, st, not off and st ~= "collected" and stN or nil, nil, "") end
+        end
         local pr = total > 0 and ownedN / total or 0
         c.bar:SetProgress(pr)
         T.CardState(c, VendorsView.selected == v and "selected")
@@ -337,9 +399,7 @@ function VendorsView:BuildSide(counts, exps)
     side:Row({ text = "Collected", count = counts.collected, on = show == "collected", st = "collected", onClick = status("collected") })
     side:Row({ text = "Uncollected", count = counts.all - counts.collected, on = show == "missing", st = "missing", onClick = status("missing") })
     side:Line()
-    for _, k in ipairs(T.STATUS_ORDER) do
-        side:Row({ text = T.STATUS[k].label, count = counts[k], on = show == k, st = k, onClick = status(k) })
-    end
+    T.StatusRows(side, counts, show, status)
     side:Gap()
     if header("Faction") then
         for _, fa in ipairs({ "Alliance", "Horde", "Neutral" }) do
@@ -348,29 +408,48 @@ function VendorsView:BuildSide(counts, exps)
         end
     end
     side:Gap()
-    -- only events on now: picking one shows its vendors
-    local onNow = {}
-    for _, ev in ipairs(self.events or {}) do if ev.on then onNow[#onNow + 1] = ev end end
-    if #onNow > 0 and header("Events On Now") then
-        for _, ev in ipairs(onNow) do
-            side:Row({ text = ev.label, count = ev.n, on = eventFilter[ev.label] == true, icon = T.EventIcon(ev.label),
-                sub = ev.ends and ("until " .. ns.Events.FormatTime(ev.ends)) or "on now",
+    if header("Neighborhood") then
+        for _, z in ipairs(HOODS) do
+            side:Row({ text = z, count = counts.hood[z] or 0, on = hoods[z] == true, atlas = HOOD_ICON, tip = z, tipBody = "Sells to both factions",
+                onClick = function() hoods[z] = (not hoods[z]) or nil; refresh() end })
+        end
+    end
+    side:Gap()
+    if header("Endeavors") then
+        local list = {}
+        -- one neighborhood picked: "Active" is about that one, the other is only named
+        local one, more = next(hoods); more = one and next(hoods, one); if more then one = nil end
+        for id, title in pairs(ns.Corrections.endeavorTitle) do
+            local at = ns.Endeavor.Running(id)
+            local here = #at > 0 and not one
+            for _, e in ipairs(at) do if one and (not e.zone or e.zone == one) then here = true end end
+            list[#list + 1] = { id = id, title = title, at = at, here = here, rank = here and 1 or #at > 0 and 2 or 3 }
+        end
+        table.sort(list, function(a, b) if a.rank ~= b.rank then return a.rank < b.rank end return a.title < b.title end)
+        for _, e in ipairs(list) do
+            side:Row({ text = e.title, count = counts.endeavor[e.id] or 0, on = endeavors[e.id] == true, icon = T.EndeavorIcon(e.id), tip = e.title,
+                now = e.here, sub = #e.at > 1 and "In Both" or e.at[1] and (e.here and "" or "Active in ") .. (e.at[1].zone or "") or nil,
+                onClick = function() endeavors[e.id] = (not endeavors[e.id]) or nil; refresh() end })
+        end
+    end
+    side:Gap()
+    -- holidays and Timewalking, the active ones first
+    if #(self.events or {}) > 0 and header("Events") then
+        for _, ev in ipairs(self.events) do
+            side:Row({ text = ev.label, count = ev.n, on = eventFilter[ev.label] == true, icon = T.EventIcon(ev.label), tip = ev.label,
+                now = ev.on, sub = ev.on and (ev.ends and "until " .. ns.Events.FormatDay(ev.ends) or "") or nil,
                 onClick = function() eventFilter[ev.label] = (not eventFilter[ev.label]) or nil; refresh() end })
         end
-        local realm = ns.Events.UseRealmTime()
-        local function clock(v) return function() ns.Events.UseRealmTime(v); refresh() end end
-        side:Row({ text = "Local Time", art = T.MEDIA .. "clock_local", on = not realm, onClick = clock(false) })
-        side:Row({ text = "Realm Time", art = T.MEDIA .. "clock_realm", on = realm, onClick = clock(true) })
     end
     side:Gap()
     if header("Expansion") then
         local function tip(n, d) return n .. (n == 1 and " vendor" or " vendors") .. "\n" .. T.Number(d.owned) .. " of " .. T.Number(d.total) .. " decor collected" end
         local n = 0
         for _, e in ipairs(exps) do n = n + e.n end
-        side:Row({ text = "All Expansions", owned = exps.all.owned or 0, total = exps.all.total or 0, tip = "All Expansions", tipBody = tip(n, exps.all), on = not expPicked(), art = T.EXP_ALL,
-            onClick = function() localExp = {}; ns.Browser.filters.Expansion = {}; refresh() end })
+        side:Row({ text = "All Expansions", owned = exps.all.owned or 0, total = exps.all.total or 0, tip = "All Expansions", tipBody = tip(n, exps.all), on = not next(expPicks), art = T.EXP_ALL,
+            onClick = function() expPicks = {}; refresh() end })
         for _, e in ipairs(exps) do
-            side:Row({ text = e.name, owned = e.decor.owned, total = e.decor.total, tip = e.name, tipBody = tip(e.n, e.decor), art = T.ExpArt(e.name), on = expIsOn(e.name), onClick = function() expToggle(e.name); refresh() end })
+            side:Row({ text = e.name, owned = e.decor.owned, total = e.decor.total, tip = e.name, tipBody = tip(e.n, e.decor), art = T.ExpArt(e.name), on = expPicks[e.name] == true, onClick = function() expPicks[e.name] = (not expPicks[e.name]) or nil; refresh() end })
         end
     end
     side:Finish()
@@ -383,15 +462,16 @@ function VendorsView:ShowVendor(v)
     local det = self.det
     for _, r in ipairs(det.rows) do r:Hide() end
     if not v then
-        det.face:Hide(); det.name:SetText("Pick a vendor"); det.sub:SetText(""); det.where:SetText(""); det.spot:Hide(); det.line:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", -DET_X, -10)
+        det.face:Hide(); det.name:SetText("Pick a vendor"); det.sub:SetText(""); det.where:SetText(""); det.evIcon:Hide(); det.ev:Hide(); det.now:Hide(); det.when:Hide(); det.spot:Hide(); det.line:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", -DET_X, -10)
         det.later:Hide(); det.track:Hide(); det.copyName:Hide(); det.copyWhere:Hide()
         det.dirLabel:Hide(); det.dir:Hide(); det.selected:Hide(); det.label:Hide()
         return
     end
+    if det.shownFor ~= v.key then det.shownFor = v.key; det.scroll:SetVerticalScroll(0) end -- another vendor: its list from the top
     det.face:SetVendor(v.name, v.zone); det.face:Show()
     det.name:SetText(v.name)
     local sub = { v.exp }
-    if v.faction then sub[#sub + 1] = v.faction end
+    if sideOf(v) ~= "Neutral" then sub[#sub + 1] = v.faction end
     local class = ns.Corrections.vendorClass[v.name]
     if class then sub[#sub + 1] = ns.ClassName(class) .. " only" end
     local races = ns.Corrections.vendorRace[v.name]
@@ -401,16 +481,36 @@ function VendorsView:ShowVendor(v)
     local at = v.loc and v.loc.x and string.format("%.1f, %.1f", v.loc.x, v.loc.y)
     det.spot:SetText(at and ((v.loc.place and ("From " .. v.loc.place .. "  ") or "") .. at) or "")
     det.spot:SetShown(at and true or false)
-    det.line:SetPoint("TOPLEFT", at and det.spot or det.where, "BOTTOMLEFT", -DET_X, -10)
     local on, st = eventOn(v)
-    if v.note then
-        local req = ns.Events.Requirement(v.note)
-        local label = (req and req.label) or v.note
-        local when = (on and st and st.ends and (T.Color("good", "on now") .. ", until " .. ns.Events.FormatTime(st.ends))) or (on == false and (T.Color("restrict", "not on now") .. (st and st.next and (", next " .. ns.Events.FormatTime(st.next)) or ""))) or ""
-        if st and (st.ends or st.next) then when = when .. "  |cff" .. T.muted .. ns.Events.ClockName():lower() .. "|r" end
-         where = where .. (where ~= "" and "\n" or "") .. (req and T.Atlas(T.ATLAS.clock, 14) and (T.Atlas(T.ATLAS.clock, 14) .. " ") or "") .. "|cff" .. T.text .. label .. "|r" .. (when ~= "" and ("  " .. when) or "")
+    local eid, title = ns.Endeavor.ForVendor(v.name, v.zone)
+    local label, pic, when, live = nil, nil, "", false
+    if eid then
+        local now = ns.Endeavor.At(v.zone)
+        label, pic, live = "Endeavor: " .. title, T.EndeavorIcon(eid), now ~= nil and now.id == eid
+        local zone, there = ns.Endeavor.Where(v.name, v.zone)
+        if there then when = T.Color("restrict", "Not active here. Go to " .. zone .. ".")
+        elseif now ~= nil and not live then when = T.Color("restrict", "not active") end
+    elseif v.note then
+        label, pic, live = st and st.label or v.note, st and T.EventIcon(st.label), on == true
+        local t = st and (live and st.ends or not live and st.next)
+        when = (on == false and T.Color("restrict", "not active") .. (t and ", next " or "") or t and "until " or "")
+            .. (t and ns.Events.FormatTime(t) .. " " .. ns.Events.ClockName():lower() or "")
     end
     det.where:SetText(where)
+    det.evIcon:SetShown(pic ~= nil); if pic then T.SetIcon(det.evIcon, pic) end
+    local evX, evW, under, evH = pic and 24 or 0, DETAIL_W - 28 - DET_X - (pic and 24 or 0) - (live and det.now:GetWidth() + 8 or 0), det.where, 0
+    det.ev:SetShown(label ~= nil); det.now:SetShown(live); det.when:SetShown(when ~= "")
+    if label then
+        det.ev:SetText(label); det.ev:SetWidth(math.min(det.ev:GetUnboundedStringWidth() + 1, evW))
+        det.ev:SetPoint("TOPLEFT", det.where, "BOTTOMLEFT", evX, -6)
+        det.now:SetPoint("LEFT", det.ev, "RIGHT", 8, 0)
+        det.when:SetText(when)
+        under, evH = when ~= "" and det.when or det.ev, 6 + det.ev:GetStringHeight() + (when ~= "" and 4 + det.when:GetStringHeight() or 0)
+    end
+    local back = label and -evX or 0
+    det.spot:SetPoint("TOPLEFT", under, "BOTTOMLEFT", back, -6)
+    det.copyWhere:SetPoint("TOPRIGHT", under, "BOTTOMLEFT", back + DETAIL_W - 28 - DET_X, label and -5 or -2) -- clear of the badge
+    det.line:SetPoint("TOPLEFT", at and det.spot or under, "BOTTOMLEFT", (at and 0 or back) - DET_X, -10)
     det.copyName:Show(); det.copyName:SetScript("OnClick", function() T.Copy(v.name) end)
     if v.loc and v.loc.x then
         det.copyWhere:Show()
@@ -425,7 +525,7 @@ function VendorsView:ShowVendor(v)
     end
     det.label:Show()
     -- directions for the character you're playing (same steps as Catalog)
-    local to = ns.Directions and ns.Directions.ForOffer({ kind = "vendor", name = v.name, zones = { v.zone }, faction = v.faction })
+    local to = ns.Directions and ns.Directions.ForOffer({ kind = "vendor", name = v.name, zones = { (ns.Endeavor.Where(v.name, v.zone)) }, faction = v.faction })
     local steps = to and to.steps or {}
     if #steps > 0 then
         det.dirLabel:SetText(T.Heading("directions", "Directions · " .. (to.faction or UnitName("player") or "")))
@@ -436,7 +536,7 @@ function VendorsView:ShowVendor(v)
     end
     det.selected:ClearAllPoints(); det.selected:SetPoint("TOPLEFT", #steps > 0 and det.dir or det.line, "BOTTOMLEFT", 0, -14)
     -- a low window: the picture gets smaller, so two rows of the list stay in view
-    local top = 14 + det.name:GetStringHeight() + 4 + det.sub:GetStringHeight() + 7 + det.where:GetStringHeight() + (at and 6 + det.spot:GetStringHeight() or 0) + 10
+    local top = 14 + det.name:GetStringHeight() + 4 + det.sub:GetStringHeight() + 7 + det.where:GetStringHeight() + evH + (at and 6 + det.spot:GetStringHeight() or 0) + 10
         + (#steps > 0 and 8 + det.dirLabel:GetStringHeight() + 6 + det.dir:GetStringHeight() or 0) + 14
     det.selected:SetDecor(self.previewEntry, DETAIL_W - 28, nil, det:GetHeight() - top - 12 - 24 - 2 * 48 - 52, v)
     local y = 0
@@ -467,7 +567,7 @@ function VendorsView:ShowVendor(v)
         local info = entry.info
         r.entry = entry
         r.name:SetText(T.QualityHex(info.quality) .. (info.name or "") .. "|r")
-        local b = ns.Browser.Bucket(entry)
+        local b = VendorsView.StatusAt(v, entry)
         if b ~= "collected" then missing[#missing + 1] = entry.recordID end
         local s2 = T.STATUS[b]
         r.status:SetText(s2 and T.Color(s2.color, s2.label) or "")
@@ -495,51 +595,82 @@ end
 ---------------------------------------------------------------------------
 -- Refresh
 ---------------------------------------------------------------------------
+local function clearFilters() show, factions, hoods, endeavors, eventFilter, expPicks = nil, {}, {}, {}, {}, {} end
+
 function VendorsView:Refresh(query)
-    self.query = query or ""
+    self.query = ns.Search.Key(query)
     if not vendors or self.builtFor ~= ns.App.catalogVersion then
+        local key = VendorsView.selected and VendorsView.selected.key -- a new list: find the one you picked again
         build(); self.builtFor = ns.App.catalogVersion
         VendorsView.selected, self.previewEntry = nil, nil
+        for _, v in ipairs(vendors) do if v.key == key then VendorsView.selected = v; break end end
+    end
+    local want
+    if VendorsView.pendingKey then
+        for _, v in ipairs(vendors) do
+            if v.key == VendorsView.pendingKey or v.key:find("^" .. VendorsView.pendingKey:gsub("%p", "%%%0")) then want = v; break end
+        end
+        VendorsView.pendingKey = nil
+        if want then VendorsView.selected, self.previewEntry = want, nil end
     end
     local me = UnitFactionGroup("player")
     local q = self.query
-    local counts = { collected = 0, canNow = 0, close = 0, cantYet = 0, others = 0, all = 0, fAlliance = 0, fHorde = 0, fNeutral = 0 }
+    local counts = { collected = 0, canNow = 0, close = 0, cantYet = 0, otherSide = 0, others = 0, all = 0, hood = {}, endeavor = {}, fAlliance = 0, fHorde = 0, fNeutral = 0 }
     local evs, evIndex = {}, {}
     local expN, expDecor, allDecor = {}, {}, { owned = 0, total = 0 }
     local visible = {}
+    -- every expansion stays in the list, with 0 when the other filters leave nothing in it
+    for _, v in ipairs(vendors) do expN[v.exp], expDecor[v.exp] = 0, expDecor[v.exp] or { owned = 0, total = 0 } end
     for _, v in ipairs(vendors) do
-        local fname = v.faction or "Neutral"
-        local okFaction = not next(factions) or factions[fname] == true
-        local okSearch = q == "" or v.name:lower():find(q, 1, true) or v.zone:lower():find(q, 1, true)
-        if not okSearch and q ~= "" then
-            for _, entry in ipairs(v.items) do if (entry.info.name or ""):lower():find(q, 1, true) then okSearch = true; break end end
-        end
-        local on, st = eventOn(v)
+        local fname = sideOf(v)
+        local okHood = not next(hoods) or hoods[v.zone] == true
+        local eid = ns.Endeavor.ForVendor(v.name, v.zone)
+        local both = ns.Corrections.sellsToAll[v.zone or ""] -- the neighborhoods: under Alliance, Horde and Neutral
+        local okFaction = not next(factions) or both or factions[fname] == true
+        if q ~= "" and not v.find then v.find = ns.Search.Text(v.words) end
+        local okSearch = q == "" or v.find:find(q, 1, true) ~= nil
         local req = v.note and ns.Events.Requirement(v.note)
-        local evLabel = req and req.label
-        local okEvent = not next(eventFilter) or (evLabel and eventFilter[evLabel])
-        local okExp = not expPicked() or expIsOn(v.exp)
+        local labels = req and (req.labels or { req.label }) or {} -- several for a vendor who comes with each holiday
+        local okEvent = false
+        for _, label in ipairs(labels) do okEvent = okEvent or eventFilter[label] == true end
+        -- Endeavors and events are one kind of filter: picks from both add up
+        local okTimed = not (next(endeavors) or next(eventFilter)) or (eid and endeavors[eid]) or okEvent
+        local okExp = not next(expPicks) or expPicks[v.exp]
         local _, _, status = stats(v)
-        local okShow = T.StatusFits(show, status)
+        local okShow = fits(v, status)
         -- each count follows the other filters
-        if evLabel then
+        for _, evLabel in ipairs(labels) do
             local ev = evIndex[evLabel]
+            local st = not ev and ns.Events.Status(req.labels and evLabel or v.note, time())
+            local on = st and st.on or false
             if not ev then ev = { label = evLabel, n = 0, on = on, ends = st and st.ends, next = st and st.next }; evIndex[evLabel] = ev; evs[#evs + 1] = ev end
-            if okFaction and okSearch and okExp and okShow then ev.n = ev.n + 1 end
+            if okFaction and okHood and okSearch and okExp and okShow then ev.n = ev.n + 1 end
         end
-        if okSearch and okEvent and okExp and okShow then counts["f" .. fname] = (counts["f" .. fname] or 0) + 1 end
-        if okFaction and okSearch and okEvent then
+        if eid and okFaction and okHood and okSearch and okExp and okShow then counts.endeavor[eid] = (counts.endeavor[eid] or 0) + 1 end
+        if okFaction and okSearch and okTimed and okExp and okShow then counts.hood[v.zone] = (counts.hood[v.zone] or 0) + 1 end
+        if okHood and okSearch and okTimed and okExp and okShow then
+            for _, fa in ipairs(both and { "Alliance", "Horde", "Neutral" } or { fname }) do counts["f" .. fa] = counts["f" .. fa] + 1 end
+        end
+        if okFaction and okHood and okSearch and okTimed then
             if okExp then
                 counts.all = counts.all + 1
                 counts[status] = counts[status] + 1
+                if status ~= "otherSide" and barred(v) then counts.otherSide = counts.otherSide + 1 end
             end
             if okShow then
-                expN[v.exp] = (expN[v.exp] or 0) + 1
-                expDecor[v.exp] = expDecor[v.exp] or {}
+                expN[v.exp] = expN[v.exp] + 1
                 for _, entry in ipairs(v.items) do T.Tally(expDecor[v.exp], entry); T.Tally(allDecor, entry) end
                 if okExp then visible[#visible + 1] = v end
             end
         end
+    end
+    local selected = false
+    for _, v in ipairs(visible) do if v == VendorsView.selected then selected = true; break end end
+    if want and not selected then -- opened from another tab: nothing may hide it
+        clearFilters()
+        ns.Browser.ClearSearch()
+        VendorsView.pendingKey = want.key
+        return self:Refresh("")
     end
     local exps = { all = allDecor }
     for name, n in pairs(expN) do exps[#exps + 1] = { name = name, n = n, decor = expDecor[name] } end
@@ -557,16 +688,13 @@ function VendorsView:Refresh(query)
     for _, fa in ipairs({ "Alliance", "Horde", "Neutral" }) do
         if factions[fa] then picks[#picks + 1] = { text = fa, atlas = T.ATLAS[fa], art = fa == "Neutral" and T.BOTH or nil, off = function() factions[fa] = nil end } end
     end
-    for label in pairs(eventFilter) do picks[#picks + 1] = { text = label, icon = T.EventIcon(label), off = function() eventFilter[label] = nil end } end
-    for id in pairs(ns.Browser.filters.Expansion or {}) do
-        local nm
-        for _, t in pairs(ns.Browser.expansionGroup and ns.Browser.expansionGroup.tags or {}) do if t.tagID == id then nm = t.tagName end end
-        picks[#picks + 1] = { text = nm or "", art = T.ExpArt(nm), off = function() ns.Browser.filters.Expansion[id] = nil end }
+    for _, z in ipairs(HOODS) do
+        if hoods[z] then picks[#picks + 1] = { text = z, atlas = HOOD_ICON, off = function() hoods[z] = nil end } end
     end
-    for name in pairs(localExp) do picks[#picks + 1] = { text = name, art = T.ExpArt(name), off = function() localExp[name] = nil end } end
-    T.FilterChips(self.chipBar, picks, function()
-        show = nil; factions = {}; eventFilter = {}; localExp = {}; ns.Browser.filters.Expansion = {}
-    end, function() self:Refresh(self.query) end)
+    for id in pairs(endeavors) do picks[#picks + 1] = { text = ns.Corrections.endeavorTitle[id], icon = T.EndeavorIcon(id), off = function() endeavors[id] = nil end } end
+    for label in pairs(eventFilter) do picks[#picks + 1] = { text = label, icon = T.EventIcon(label), off = function() eventFilter[label] = nil end } end
+    for name in pairs(expPicks) do picks[#picks + 1] = { text = name, art = T.ExpArt(name), off = function() expPicks[name] = nil end } end
+    T.FilterChips(self.chipBar, picks, clearFilters, function() self:Refresh(self.query) end)
     self.box:ClearAllPoints()
     self.box:SetPoint("TOPLEFT", self.mid, "TOPLEFT", 0, self.chipBar:IsShown() and -(self.chipBar:GetHeight() + 12) or 0)
     self.box:SetPoint("BOTTOMRIGHT", self.mid, "BOTTOMRIGHT")
@@ -594,15 +722,20 @@ function VendorsView:Refresh(query)
         if pair and #pair.items < 2 then pair.items[2] = v
         else pair = { kind = "cards", items = { v }, alone = pair == nil }; rows[#rows + 1] = pair end
     end
-    self.box:SetDataProvider(CreateDataProvider(rows), ScrollBoxConstants.RetainScrollPosition)
-    if VendorsView.pendingKey then
-        for _, v in ipairs(vendors) do
-            if v.key == VendorsView.pendingKey or v.key:find("^" .. VendorsView.pendingKey:gsub("%p", "%%%0")) then VendorsView.selected = v; break end
-        end
-        VendorsView.pendingKey = nil
-        self.previewEntry = nil
+    -- other filters or search: from the top. Anything else keeps your place.
+    local now = self.query .. "|" .. self.chipBar.key
+    self.box:SetDataProvider(CreateDataProvider(rows), now == self.listKey and ScrollBoxConstants.RetainScrollPosition or ScrollBoxConstants.DiscardScrollPosition)
+    self.listKey = now
+    if want then
+        pcall(function()
+            self.box:ScrollToElementDataByPredicate(function(d)
+                for _, v in ipairs(d.items or {}) do if v == want then return true end end
+                return false
+            end, ScrollBoxConstants.AlignCenter, ScrollBoxConstants.NoScrollInterpolation)
+        end)
     end
-    if not VendorsView.selected and visible[1] then VendorsView.selected = visible[1] end
+    -- the details never show a vendor that isn't in the list
+    if not selected then VendorsView.selected, self.previewEntry = visible[1], nil end
     self:ShowVendor(VendorsView.selected)
     return #visible
 end

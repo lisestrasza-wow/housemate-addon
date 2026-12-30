@@ -15,6 +15,14 @@ ns.Corrections.zoneFaction = {
     ["Founder's Point"] = "Alliance",
     ["Razorwind Shores"] = "Horde",
 }
+-- Both neighborhoods sell to both factions (confirmed in game, 29 Dec 2026). Every other
+-- vendor of the other faction shows its goods but doesn't sell them to you.
+ns.Corrections.sellsToAll = { ["Founder's Point"] = true, ["Razorwind Shores"] = true }
+-- true when a vendor of that faction, in that zone, won't sell to a character of faction mine
+function ns.WontSell(faction, zone, mine)
+    return (faction == "Alliance" or faction == "Horde") and (mine == "Alliance" or mine == "Horde")
+        and faction ~= mine and not ns.Corrections.sellsToAll[zone or ""]
+end
 -- Catalog text -> the name the game uses for the same achievement.
 ns.Corrections.nameAlias = {
     -- Catalog typo "Mangement"; the game's achievement name is spelled right.
@@ -84,7 +92,7 @@ ns.Corrections.vendorCondition = {
 -- Source: Blizzard's Faction and FriendshipRepReaction tables, build 12.1.7.71586.
 local FRIEND = { "Stranger", "Acquaintance", "Buddy", "Friend", "Good Friend", "Best Friend" }
 ns.Corrections.friendship = { [1273] = FRIEND, [1275] = FRIEND, [1280] = FRIEND, [1283] = FRIEND }
--- Reputation between two friendship ranks: the same for all of these. Source: Blizzard's
+-- Reputation between two of those ranks (others: friendshipAt in Data/VendorFixes.lua). Source: Blizzard's
 -- FriendshipRepReaction table (0, 8,400, 16,800 ... 42,000).
 ns.Corrections.friendshipStep = 8400
 -- The expansion of a reputation whose decor Blizzard tags with none.

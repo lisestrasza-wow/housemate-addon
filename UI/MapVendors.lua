@@ -84,14 +84,14 @@ local function spotsOn(map)
     return list
 end
 
--- Worth a trip for the character you picked: sells decor you don't have, isn't the
--- other faction's, and is there today (events, neighborhood endeavors).
+-- Worth a trip for the character you picked: sells decor you don't have, sells
+-- to that character, and is there today (events, neighborhood endeavors).
 function MapVendors.Wanted(p, faction)
-    if (faction == "Alliance" or faction == "Horde") and (p.faction == "Alliance" or p.faction == "Horde") and p.faction ~= faction then return false end
+    if ns.WontSell(p.faction, p.zone, faction) then return false end
     if ns.VendorsView.EventOn(p) == false then return false end
     local endeavor = ns.Endeavor.ForVendor(p.name, p.zone)
     if endeavor then
-        local now = ns.Endeavor.Current()
+        local now = ns.Endeavor.At(p.zone)
         if not now or now.id ~= endeavor then return false end
     end
     local missing = false
@@ -114,6 +114,7 @@ end
 -- Mouse over: who it is, how many you have, and the decor you're missing
 ---------------------------------------------------------------------------
 local function statusIcon(key)
+    if not T.STATUS_ICON[key] then local a = T.STATUS[key].atlas; return a and CreateAtlasMarkup(a, 14, 14) .. " " or "" end
     local r, g, b = T.TextRGB(T.STATUS[key].color)
     return ("|T%s:14:14:0:0:64:64:0:64:0:64:%d:%d:%d|t "):format(T.STATUS_ICON[key], r * 255, g * 255, b * 255)
 end
@@ -146,7 +147,7 @@ local function describe(p, room)
         end
         if m.status then
             local s = T.STATUS[m.status]
-            GameTooltip:AddDoubleLine(statusIcon(m.status) .. m.name, s.label, 1, 1, 1, T.TextRGB(s.color))
+            GameTooltip:AddDoubleLine(statusIcon(m.status) .. m.name, s.label, 1, 1, 1, T.TextRGB(s.color == "neutral" and T.text or s.color))
         else
             GameTooltip:AddLine(m.name, 1, 1, 1)
         end

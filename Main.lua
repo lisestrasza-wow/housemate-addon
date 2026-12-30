@@ -253,7 +253,8 @@ function App.Answer(entry)
     return { can = can, res = res }
 end
 
--- Status of one item: "collected" | "canNow" | "close" | "cantYet" | "others"
+-- Status of one item: "collected" | "canNow" | "close" | "cantYet" | "otherSide" (only the other
+-- faction can get it) | "others"
 -- (not owned, nothing to check: drop, craft, shop...), and progress toward the price.
 function App.Owned(info)
     return (info.totalNumStored or 0) + (info.remainingRedeemable or 0) + (info.totalNumPlaced or 0)
@@ -266,6 +267,7 @@ function App.Bucket(entry)
         local a = App.Answer(entry)
         local _, _, p = ns.ItemPanel.Badge(a.res)
         if a.can == true then b = "canNow"
+        elseif a.res and a.res.verdict == "otherFaction" then b = "otherSide"
         elseif a.can == false then b = (p and p >= 0.5) and "close" or "cantYet"
         else b = "others" end
         active.bucket[id], active.prog[id] = b, p
@@ -297,6 +299,8 @@ loader:SetScript("OnEvent", function(self, event, name)
     saved.learned = saved.learned or {}
     saved.learnedVendors = saved.learnedVendors or {}
     App.fixes.data.learned = saved.learned
+    if type(saved.prices) ~= "table" then saved.prices = {} end -- [recordID][vendor] = price seen there
+    App.fixes.data.prices = saved.prices
     -- builds before 0.12 saved your own faction as the vendor's: forget that part
     for _, v in pairs(saved.learnedVendors) do if v.v ~= 2 then v.f, v.v = nil, 2 end end
     saved.endeavor = nil -- no longer saved

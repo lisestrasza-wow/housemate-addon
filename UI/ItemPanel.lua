@@ -21,8 +21,8 @@ function ItemPanel.Badge(res, kinds)
     if not res then return "neutral", "" end
     local e = res.best
     if res.verdict == "none" then return "neutral", "" end
-    if res.verdict == "otherFaction" and e then return "restrict", e.offer.faction .. " only" end
-    if res.verdict == "eventOnly" and e and e.event then return "neutral", "Not now" end
+    if res.verdict == "otherFaction" and e then return "neutral", e.offer.faction .. " Only" end
+    if res.verdict == "eventOnly" and e and e.event then return "neutral", "Not Active" end
     if res.verdict == "shop" then return "other", T.KIND[(e and e.offer.kind) or "shop"] or "Shop" end
     for _, r in ipairs(res.listedConditions or {}) do
         if r.status == "short" then return "restrict", r.kind == "quest" and "Quest" or (T.REQ[r.kind] or r.kind) end
@@ -71,8 +71,7 @@ local function reqText(r)
     if r.kind == "quest" then return "Needs quest: " .. (r.text or ""), NEEDS.quest end
     if r.kind == "achievement" then return "Needs achievement: " .. (r.text or ""), NEEDS.achievement end
     if r.kind == "endeavor" then
-        local cur = ns.Endeavor and ns.Endeavor.Current()
-        if cur and cur.id == r.endeavorID and r.milestone then return "Unlocks at Milestone " .. r.milestone end
+        if r.milestone and #ns.Endeavor.Running(r.endeavorID) > 0 then return "Unlocks at Milestone " .. r.milestone end
         return "Needs endeavor: " .. (r.text or ""), NEEDS.endeavor
     end
     if r.kind == "class" then return (r.text or "") .. " only" end
@@ -147,9 +146,19 @@ function ItemPanel.Missing(entry, vendor)
         end
         at = here or best
     end
+    if vendor and vendor.zone and ns.Endeavor.Away(vendor.name, vendor.zone) then
+        local id, title = ns.Endeavor.ForVendor(vendor.name, vendor.zone)
+        local zone, there = ns.Endeavor.Where(vendor.name, vendor.zone)
+        if there then
+            if b == "canNow" then add("good", icon(T.ATLAS.owned) .. "Can Get Now from " .. vendor.name .. ", " .. zone) else from(at) end
+            if #out == 0 then add("restrict", lock .. "Not active in " .. vendor.zone) end
+            return out, level
+        end
+        add("restrict", lock .. "Needs endeavor: " .. title)
+    end
     if at.otherFaction then
-        if at == best or best.otherFaction then add("restrict", lock .. (at.offer.faction or "") .. " only"); return out, level end
-        add("restrict", lock .. "This vendor: " .. at.offer.faction .. " only")
+        -- the status already says "Horde Only": here comes what your own way to get it needs
+        if at == best or best.otherFaction then return out, level end
         if b ~= "canNow" then from(best) end
     elseif not (b == "canNow" and at.status == "canGet") then
         from(at)
@@ -157,19 +166,18 @@ function ItemPanel.Missing(entry, vendor)
     end
     -- the other faction's copy of a vendor that also stands in a place of yours
     local mine = ns.App.Picked().faction
-    if vendor and vendor.faction and vendor.faction ~= "Neutral" and mine and vendor.faction ~= mine and not at.otherFaction and at.offer.name == name then
+    if vendor and ns.WontSell(vendor.faction, vendor.zone, mine) and not at.otherFaction and at.offer.name == name then
         for _, z in ipairs(at.offer.zones or {}) do
             local known = ns.Vendors and ns.Vendors[name .. "|" .. z]
             local f = at.offer.zoneFaction and at.offer.zoneFaction[z] or (known and ({ A = "Alliance", H = "Horde" })[known.f])
             if z ~= vendor.zone and f ~= vendor.faction then
-                table.insert(out, 1, { "restrict", lock .. "This vendor: " .. vendor.faction .. " only" })
                 if b == "canNow" then out[#out + 1] = { "good", icon(T.ATLAS.owned) .. "Can Get Now from " .. name .. ", " .. z } end
                 return out, level
             end
         end
     end
     -- not from this vendor, but another way is open
-    if b == "canNow" and #out > 0 then
+    if b == "canNow" and (#out > 0 or at.otherFaction) then
         local o = best.offer
         add("good", icon(T.ATLAS.owned) .. (o.kind == "vendor" and "Can Get Now from " .. (o.name or "") or "Can Get Now: " .. (T.KIND[o.kind] or o.kind) .. (o.name and " " .. o.name or "")))
     end
@@ -467,7 +475,7 @@ end
 -- first = the quest shown above as step 1. Returns the way to the closest vendor.
 local function howToGet(self, res, isOwned, first, who)
     local me = who and who.sx and who.sx.char.faction or UnitFactionGroup("player")
-    local others = {}
+    local others, also = {}, {} -- only the other faction can buy there; the other neighborhood, where you can too
     local nearest
     -- if every offer is the other faction's, show them in full (with the faction) instead of one line
     local anyOwn = false
@@ -475,11 +483,20 @@ local function howToGet(self, res, isOwned, first, who)
     local groups = offerGroups(res, anyOwn)
     for _, g in ipairs(groups) do
         if g.places and #g.places > 1 then
-            local own = {}
+            local own, now = {}, {}
+            -- an Endeavor vendor: the neighborhood that runs it, when one of yours does
+            local id = ns.Endeavor.ForVendor(g.places[1].name, g.places[1].zone)
+            if id then
+                for _, p in ipairs(g.places) do
+                    local at = ns.Endeavor.At(p.zone)
+                    if at and at.id == id then now[#now + 1] = p end
+                end
+                if #now > 0 then g.places = now end
+            end
             for _, p in ipairs(g.places) do if not p.faction or p.faction == me then own[#own + 1] = p end end
             if #own > 0 and #own < #g.places then
                 for _, p in ipairs(g.places) do
-                    if p.faction and p.faction ~= me then others[#others + 1] = p.name .. (p.zone ~= "" and (", " .. p.zone) or "") end
+                    if p.faction and p.faction ~= me then local to = ns.WontSell(p.faction, p.zone, me) and others or also; to[#to + 1] = p.name .. (p.zone ~= "" and (", " .. p.zone) or "") end
                 end
                 g.places = own
             end
@@ -516,13 +533,17 @@ local function howToGet(self, res, isOwned, first, who)
             local mark = r.status == "met" and icon(T.ATLAS.owned) or (r.status == "short" and icon(T.ATLAS.lock) or "")
             local t = (r.kind == "quest" and "Quest: " or (r.kind == "achievement" and "Achievement: " or (r.kind == "endeavor" and "Endeavor: " or (r.kind == "class" and "Class: " or (r.kind == "covenant" and "Covenant: " or ""))))) .. (r.text or "")
             if r.kind == "endeavor" then
-                local cur = ns.Endeavor and ns.Endeavor.Current()
+                local all, cur = ns.Endeavor.All(), ns.Endeavor.Running(r.endeavorID)[1]
+                local place = cur and cur.zone and " in " .. cur.zone or ""
                 if r.milestone and r.milestone > 0 then t = t .. " · Milestone " .. r.milestone end
-                if r.status == "met" then t = t .. " · running now"
-                elseif cur and cur.id == r.endeavorID then
+                if r.status == "met" then t = t .. " · active" .. place
+                elseif cur then
                     -- running, but this decor isn't on the vendor yet (or we can't tell)
-                    t = t .. " · running now, " .. cur.reached .. " of " .. cur.last .. " Milestones reached"
-                elseif cur then t = t .. " · your neighborhood is on " .. cur.title .. ". You can also buy it while visiting a neighborhood that runs this one." end
+                    t = t .. " · active" .. place .. ", " .. cur.reached .. " of " .. cur.last .. " Milestones reached"
+                elseif #all > 0 then
+                    local on = {}
+                    for _, e in ipairs(all) do on[#on + 1] = e.title .. " is active in " .. (e.zone or "your neighborhood") end
+                    t = t .. " · " .. table.concat(on, ", ") .. ". You can also buy it while visiting a neighborhood where this one is active." end
             end
             if r.kind == "race" then t = "Sold to " .. t .. " characters only" end
             if r.kind == "after" then t = T.AfterText(r) end
@@ -584,6 +605,7 @@ local function howToGet(self, res, isOwned, first, who)
         if o.hint then text(self, o.hint, "HousemateSmall", 0, T.muted) end
         if o.priceHidden then text(self, "Price not shown: Blizzard's catalog price is a placeholder", "HousemateSmall", 0, T.muted) end
     end
+    if #also > 0 then text(self, "Also sold by " .. table.concat(also, " · "), "HousemateSmall", 0, T.muted) end
     if #others > 0 then
         local f = me == "Horde" and "Alliance" or "Horde"
         -- the same vendor can be listed twice: say each place once
@@ -800,6 +822,10 @@ function ItemPanel:Render()
         self.content:SetHeight(1)
         return
     end
+    if self.scrolledFor ~= entry.recordID then -- another decor starts at the top
+        self.scrolledFor = entry.recordID
+        if self.scroll then self.scroll:SetVerticalScroll(0) end
+    end
     ns.App.RefreshInfo(entry) -- counts as they are now
     local info = entry.info
     self.vendorLoc, self.pinLoc, self.pinName = nil, nil, nil
@@ -821,10 +847,14 @@ function ItemPanel:Render()
     elseif res then
         local v = res.verdict
         local who = sx.char.name or ""
+        -- the same word as the tile and the other tabs, then the ways to get it
+        local b = sx.char.key == ns.App.Picked().key and ns.Browser.Bucket(entry)
+        local said = b == "others" or b == "close" or b == "cantYet"
+        if said then list[#list + 1] = { T.STATUS[b].color, T.STATUS[b].label, nil, b } end
         if v == "canGet" then
             list[#list + 1] = { "good", "Can Get Now · " .. who, nil, "canNow" }
         elseif v == "otherFaction" then
-            list[#list + 1] = { "restrict", res.best.offer.faction .. " only", T.ATLAS[res.best.offer.faction] }
+            list[#list + 1] = { "neutral", res.best.offer.faction .. " Only", T.ATLAS[res.best.offer.faction] }
             if #altCan > 0 then list[#list + 1] = { "good", "Can Get Now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best" end
         elseif v == "eventOnly" then
             list[#list + 1] = { "neutral", "Only during " .. res.best.event.label, T.ATLAS.clock }
@@ -837,7 +867,7 @@ function ItemPanel:Render()
             chipSays = alts == true
             -- the same status as the tile and the other tabs: Close only from half the price
             local st = not alts and ((sx.char.key == ns.App.Picked().key and ns.Browser.Bucket(entry) == "close") and "close" or "cantYet") or nil
-            list[#list + 1] = { st == "cantYet" and "restrict" or k, t, nil, st, brief }
+            list[#list + 1] = { st == "cantYet" and "restrict" or k, t, nil, not said and st or nil, brief }
             if #altCan > 0 then list[#list + 1] = { "good", "Can Get Now · " .. charName(altCan[1]), nil, "canNow" }; extra = "best"
             else extra = "closest" end
         elseif v == "shop" then
@@ -1152,7 +1182,7 @@ function ItemPanel.Create(parent)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(WIDTH, 10)
     scroll:SetScrollChild(content)
-    self.content = content
+    self.content, self.scroll = content, scroll
     self:Render()
     return self
 end
@@ -1238,7 +1268,7 @@ function ItemPanel.NewSelected(parent)
         self.name:SetWidth(width - 28)
         self.heart:SetDecor(entry)
         self.name:SetText(T.QualityHex(entry.info.quality) .. (entry.info.name or "") .. "|r" .. (level and ("  |cff" .. T.muted .. level .. "|r") or ""))
-        T.SetPill(self.pill, (ns.Browser.Bucket(entry)))
+        T.SetPill(self.pill, vendor and vendor.status or vendor and vendor.items and ns.VendorsView.StatusAt(vendor, entry) or (ns.Browser.Bucket(entry)))
         for i, l in ipairs(lines) do lines[i] = T.Color(l[1], l[2]) end
         self.missing:SetWidth(width); self.missing:SetText(table.concat(lines, "\n")); self.missing:SetShown(#lines > 0)
         local top = 28 + math.max(16, math.ceil(self.name:GetStringHeight())) + (#lines > 0 and 4 + math.ceil(self.missing:GetStringHeight()) or 0) + 8

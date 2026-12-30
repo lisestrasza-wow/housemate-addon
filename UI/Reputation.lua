@@ -12,7 +12,7 @@ ns.RepView = RepView
 local SIDE_W, DETAIL_W, CARD_H, GAP, THUMB = 240, 400, 162, 12, 40
 local TWO_COLS = 270 * 2 + GAP -- narrower than this, one card per row, so the level names fit
 local show = nil                                    -- nil = all, or a status key
-local types, factions = {}, {} -- none picked = all (same as Catalog)
+local types, factions, expPicks = {}, {}, {} -- none picked = all (same as Catalog)
 local openSide = { Expansion = true } -- [section] = true while unfolded; Status (always) and Expansion start open
 local folded = {} -- ["faction|level"] = true: that level is folded in the details; all start open
 
@@ -90,7 +90,7 @@ local function build()
                 if loc and loc.exp and loc.exp ~= "" then best = loc.exp; break end
             end
         end
-        best = best or ns.Corrections.factionExpansion[g.factionID or 0]
+        best = ns.Corrections.factionExpansion[g.factionID or 0] or best -- the group the game lists it under
         g.exp = best and (T.ExpKey(best) or best) or "Other"
         -- warband-wide, as Blizzard reports it
         local fid = g.factionID
@@ -173,7 +173,10 @@ local function leftText(g, c, have, nxt)
     if not (nxt and have) then return nil end
     if g.renown then local n = nxt - have; return n .. (n == 1 and " level to go" or " levels to go") end
     local goal = REACH[nxt]
-    if ns.Corrections.friendship[g.factionID or 0] then goal = (nxt - 1) * ns.Corrections.friendshipStep end
+    if ns.Corrections.friendship[g.factionID or 0] then
+        local at = ns.Corrections.friendshipAt[g.factionID or 0]
+        goal = at and at[nxt] or (nxt - 1) * ns.Corrections.friendshipStep
+    end
     if (c.isMe or g.warband) and g.liveAt and goal and g.liveAt < goal then
         return T.Number(goal - g.liveAt) .. " to go"
     end
@@ -199,12 +202,20 @@ local function noStanding(g)
     return "Shows after you play " .. (list[1].name or "")
 end
 
+-- The other faction's reputation: the picked character can't earn it.
+local function barred(g) return g.side == T.OtherSide() end
+-- One decor's status through this reputation. Catalog says whether there's another way.
+function RepView.StatusAt(g, entry)
+    local b = ns.Browser.Bucket(entry)
+    return b ~= "collected" and barred(g) and "otherSide" or b
+end
+
 -- Status, counts and the closest character for one faction.
 local function stats(g)
     local total, ownedN, n = #g.items, 0, { canNow = 0, close = 0, cantYet = 0, others = 0 }
     for _, it in ipairs(g.items) do
         if ns.Browser.Owned(it.entry.info) > 0 then ownedN = ownedN + 1
-        else local b = ns.Browser.Bucket(it.entry); n[b] = (n[b] or 0) + 1 end
+        else local b = RepView.StatusAt(g, it.entry); n[b] = (n[b] or 0) + 1 end
     end
     local st = "others"
     if ownedN == total then st = "collected"
@@ -224,13 +235,13 @@ local function stats(g)
         end
         at.total = at.total + 1
         if ns.Browser.Owned(it.entry.info) > 0 then at.owned = at.owned + 1
-        else local b = ns.Browser.Bucket(it.entry); at.n[b] = true end
+        else at.n[RepView.StatusAt(g, it.entry)] = true end
     end
     local nxt = nextStep(g, best and best.have, best and best.frac)
     for _, l in ipairs(levels) do
         l.next = nxt == l.level
         if l.owned == l.total then l.state = "collected"
-        elseif not l.reached then l.state = l.n.canNow and "canNow" or "cantYet"
+        elseif not l.reached then l.state = l.n.canNow and "canNow" or barred(g) and "otherSide" or "cantYet"
         else for _, k in ipairs(T.STATUS_ORDER) do if l.n[k] then l.state = k; break end end end
         l.state = l.state or "others"
     end
@@ -269,7 +280,7 @@ local ICON = { [47] = 255138, [54] = 255139, [68] = 255143, [69] = 255141, [72] 
     [1280] = 237204, [1283] = 134210, [1345] = 645218, [1515] = 1042646, [1708] = 1043559, [1710] = 1042739, [1731] = 1048727,
     [1828] = 1394954, [1859] = 1394956, [1883] = 1394953, [2103] = 2032601, [2156] = 2032597, [2157] = 2032593, [2160] = 2032595,
     [2162] = 2032596, [2165] = 1708497, [2391] = 2909316, [2669] = 6383452, [2671] = 6323360, [2673] = 6323357, [2675] = 6323358,
-    [2677] = 6323359, [2711] = 1362365, [2712] = 7290541, [2713] = 7639549, [2714] = 1362369, [2766] = 135906, [2770] = 2015861 }
+    [2677] = 6323359, [2711] = 1362365, [2712] = 7290541, [2713] = 7639549, [2714] = 1362369, [2766] = 135906, [2767] = 135906, [2770] = 2015861, [2773] = 2065576 }
 -- A tabard is mostly cloth: show the whole design on it, centered, with a small margin.
 -- { center x, center y, half the side } on a 64 grid, measured on each icon.
 local TABARD = {
@@ -540,8 +551,9 @@ function RepView:InitRow(row, d)
             c.line:SetText(noStanding(g)); c.pct:SetText("")
         end
         levelBoxes(c, g, w, d)
-        T.SetPill(c.pill, s.status, s.status ~= "collected" and s.count or nil)
-        T.MorePills(c, s.status, s.n, w - 2 * PAD)
+        local st = barred(g) and "otherSide" or s.status
+        T.SetPill(c.pill, st, st ~= "otherSide" and st ~= "collected" and s.count or nil)
+        T.MorePills(c, st, s.n, w - 2 * PAD)
         local nN = 0
         if g.nextLevel then for _, it in ipairs(g.items) do if it.level == g.nextLevel and ns.Browser.Owned(it.entry.info) == 0 then nN = nN + 1 end end end
         -- under the boxes: the next level with decor you're missing, else what it still needs or who sells it
@@ -590,9 +602,7 @@ function RepView:BuildSide(counts, exps)
     side:Row({ text = "Collected", count = counts.collected, on = show == "collected", st = "collected", onClick = status("collected") })
     side:Row({ text = "Uncollected", count = counts.all - counts.collected, on = show == "missing", st = "missing", onClick = status("missing") })
     side:Line()
-    for _, k in ipairs(T.STATUS_ORDER) do
-        side:Row({ text = T.STATUS[k].label, count = counts[k], on = show == k, st = k, onClick = status(k) })
-    end
+    T.StatusRows(side, counts, show, status)
     side:Gap()
     if header("Type") then
         for _, k in ipairs({ "Reputation", "Renown" }) do
@@ -612,17 +622,11 @@ function RepView:BuildSide(counts, exps)
     if header("Expansion") then
         local n = 0
         for _, e in ipairs(exps) do n = n + e.n end
-        side:Row({ text = "All Expansions", owned = exps.all.owned or 0, total = exps.all.total or 0, tip = "All Expansions", tipBody = tip(n, exps.all), on = not next(ns.Browser.filters.Expansion or {}), art = T.EXP_ALL,
-            onClick = function() ns.Browser.filters.Expansion = {}; refresh() end })
+        side:Row({ text = "All Expansions", owned = exps.all.owned or 0, total = exps.all.total or 0, tip = "All Expansions", tipBody = tip(n, exps.all), on = not next(expPicks), art = T.EXP_ALL,
+            onClick = function() expPicks = {}; refresh() end })
         for _, e in ipairs(exps) do
-            local id = e.tagID
-            side:Row({ text = e.name, owned = e.decor.owned, total = e.decor.total, tip = e.name, tipBody = tip(e.n, e.decor), art = T.ExpArt(e.name), on = id and ns.Browser.filters.Expansion and ns.Browser.filters.Expansion[id] or false,
-                onClick = function()
-                    if not id then return end
-                    ns.Browser.filters.Expansion = ns.Browser.filters.Expansion or {}
-                    ns.Browser.filters.Expansion[id] = (not ns.Browser.filters.Expansion[id]) or nil
-                    refresh()
-                end })
+            side:Row({ text = e.name, owned = e.decor.owned, total = e.decor.total, tip = e.name, tipBody = tip(e.n, e.decor), art = T.ExpArt(e.name), on = expPicks[e.name] == true,
+                onClick = function() expPicks[e.name] = (not expPicks[e.name]) or nil; refresh() end })
         end
     end
     side:Finish()
@@ -757,7 +761,7 @@ function RepView:ShowFaction(g)
                 return t
             end)
             b:SetPoint("TOPLEFT", content, "TOPLEFT", x, -rowY)
-            local bk = ns.Browser.Bucket(it.entry)
+            local bk = RepView.StatusAt(g, it.entry)
             b.tip = T.STATUS[bk] and T.STATUS[bk].label or nil
             b:SetDecor(it.entry, bk, it.entry == self.previewEntry, not at.reached and ns.Browser.Owned(it.entry.info) == 0)
             b:SetScript("OnClick", function() self.previewEntry = it.entry; self:ShowFaction(g); self:RevealPreview() end)
@@ -768,7 +772,7 @@ function RepView:ShowFaction(g)
     local picked
     for _, it in ipairs(g.items) do if it.entry == self.previewEntry then picked = it end end
     det.selected:ClearAllPoints(); det.selected:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
-    y = y + det.selected:SetDecor(picked.entry, W, picked.levelText, nil, picked.offer and picked.offer.kind == "vendor" and { name = picked.offer.name } or nil)
+    y = y + det.selected:SetDecor(picked.entry, W, picked.levelText, nil, { name = picked.offer and picked.offer.kind == "vendor" and picked.offer.name or nil, status = RepView.StatusAt(g, picked.entry) })
     det.previewBottom = y
     y = y + 14
     -- progress: one bar when the warband shares it, else one per character
@@ -870,36 +874,40 @@ end
 -- Refresh
 ---------------------------------------------------------------------------
 function RepView:Refresh(query)
-    self.query = query or ""
+    self.query = ns.Search.Key(query)
     -- (re)build once the catalog and Blizzard's faction lists are read
     if (not reps or self.builtFor ~= ns.App.catalogVersion) and ns.App.lookups then
         build(); self.builtFor = ns.App.catalogVersion
-        RepView.selected, self.previewEntry = nil, nil
+        local name = RepView.selected and RepView.selected.name -- a new list: find the one you picked again
+        RepView.selected = nil
+        for _, g in ipairs(reps) do if g.name == name then RepView.selected = g; break end end
+        if self.previewEntry then self.previewEntry = ns.Catalog.entries[self.previewEntry.recordID] end
     end
     reps = reps or {}
     local q = self.query
-    local counts = { all = 0, collected = 0, canNow = 0, close = 0, cantYet = 0, others = 0, tReputation = 0, tRenown = 0, dReputation = {}, dRenown = {}, fAlliance = 0, fHorde = 0, fNeutral = 0 }
-    local expN, expTag, expDecor, allDecor = {}, {}, {}, { owned = 0, total = 0 }
-    local g0 = ns.Browser.expansionGroup
-    local order = {}
-    for _, t in pairs(g0 and g0.tags or {}) do if t.tagName then order[t.tagName] = t.orderIndex or 50; expTag[t.tagName] = t.tagID end end
-    local picked = ns.Browser.filters.Expansion and next(ns.Browser.filters.Expansion)
+    local counts = { all = 0, collected = 0, canNow = 0, close = 0, cantYet = 0, otherSide = 0, others = 0, tReputation = 0, tRenown = 0, dReputation = {}, dRenown = {}, fAlliance = 0, fHorde = 0, fNeutral = 0 }
+    local expN, expDecor, allDecor = {}, {}, { owned = 0, total = 0 }
     local visible = {}
+    -- every expansion stays in the list, with 0 when the other filters leave nothing in it
+    for _, g in ipairs(reps) do expN[g.exp], expDecor[g.exp] = 0, expDecor[g.exp] or { owned = 0, total = 0 } end
     for _, g in ipairs(reps) do
         g.stats = stats(g)
         -- order inside an expansion: closest first, collected last
         local b = g.stats.best
         local _, p = nextStep(g, b and b.have, b and b.frac)
         g.near = g.stats.owned == g.stats.total and -2 or (p or -1)
-        local okSearch = q == "" or g.name:lower():find(q, 1, true)
-        if not okSearch then for _, it in ipairs(g.items) do if (it.entry.info.name or ""):lower():find(q, 1, true) then okSearch = true; break end end end
+        if q ~= "" and not g.find then
+            local words = { g.name }
+            for _, it in ipairs(g.items) do words[#words + 1] = it.entry.info.name; ns.Search.Offer(words, it.offer) end
+            g.find = ns.Search.Text(words)
+        end
+        local okSearch = q == "" or g.find:find(q, 1, true) ~= nil
         if okSearch then
             local tkey = g.renown and "renown" or "reputation"
             local okType = not next(types) or types[tkey]
             local okSide = not next(factions) or factions[g.side]
-            local okShow = T.StatusFits(show, g.stats.status)
-            local tag = expTag[g.exp]
-            local okExp = not picked or (tag and ns.Browser.filters.Expansion[tag])
+            local okShow = T.StatusFits(show, g.stats.status) or (show == "otherSide" and barred(g))
+            local okExp = not next(expPicks) or expPicks[g.exp]
             -- each count follows the other filters
             if okSide and okShow and okExp then
                 local k = g.renown and "Renown" or "Reputation"
@@ -911,10 +919,10 @@ function RepView:Refresh(query)
                 if okExp then
                     counts.all = counts.all + 1
                     counts[g.stats.status] = counts[g.stats.status] + 1
+                    if g.stats.status ~= "otherSide" and barred(g) then counts.otherSide = counts.otherSide + 1 end
                 end
                 if okShow then
-                    expN[g.exp] = (expN[g.exp] or 0) + 1
-                    expDecor[g.exp] = expDecor[g.exp] or {}
+                    expN[g.exp] = expN[g.exp] + 1
                     for _, it in ipairs(g.items) do T.Tally(expDecor[g.exp], it.entry); T.Tally(allDecor, it.entry) end
                     if okExp then visible[#visible + 1] = g end
                 end
@@ -922,7 +930,7 @@ function RepView:Refresh(query)
         end
     end
     local exps = { all = allDecor }
-    for name, n in pairs(expN) do exps[#exps + 1] = { name = name, n = n, decor = expDecor[name], tagID = expTag[name] } end
+    for name, n in pairs(expN) do exps[#exps + 1] = { name = name, n = n, decor = expDecor[name] } end
     table.sort(exps, function(a, b) return T.ExpOrder(a.name) < T.ExpOrder(b.name) end)
     self:BuildSide(counts, exps)
     local picks = {}
@@ -932,22 +940,18 @@ function RepView:Refresh(query)
     for _, fa in ipairs({ "Alliance", "Horde", "Neutral" }) do
         if factions[fa] then picks[#picks + 1] = { text = fa, atlas = T.ATLAS[fa], art = fa == "Neutral" and T.BOTH or nil, off = function() factions[fa] = nil end } end
     end
-    for id in pairs(ns.Browser.filters.Expansion or {}) do
-        local nm
-        for _, t in pairs(g0 and g0.tags or {}) do if t.tagID == id then nm = t.tagName end end
-        picks[#picks + 1] = { text = nm or "", art = T.ExpArt(nm), off = function() ns.Browser.filters.Expansion[id] = nil end }
-    end
+    for name in pairs(expPicks) do picks[#picks + 1] = { text = name, art = T.ExpArt(name), off = function() expPicks[name] = nil end } end
     T.FilterChips(self.chipBar, picks, function()
-        show = nil; types = {}; factions = {}; ns.Browser.filters.Expansion = {}
+        show = nil; types = {}; factions = {}; expPicks = {}
     end, function() self:Refresh(self.query) end)
     self.box:ClearAllPoints()
     self.box:SetPoint("TOPLEFT", self.mid, "TOPLEFT", 0, self.chipBar:IsShown() and -(self.chipBar:GetHeight() + 12) or 0)
     self.box:SetPoint("BOTTOMRIGHT", self.mid, "BOTTOMRIGHT")
-    -- newest expansion first, then closest to the next decor
+    -- oldest expansion first, as in every tab, then closest to the next decor
     table.sort(visible, function(a, b)
         local ea, eb = T.ExpOrder(a.exp), T.ExpOrder(b.exp)
-        if ea > 50 then ea = -1 end; if eb > 50 then eb = -1 end
-        if ea ~= eb then return ea > eb end
+        if ea ~= eb then return ea < eb end
+        if a.exp ~= b.exp then return a.exp < b.exp end
         if a.near ~= b.near then return a.near > b.near end
         return a.name < b.name
     end)
@@ -964,10 +968,13 @@ function RepView:Refresh(query)
         if pair and #pair.items < self.cols then pair.items[2] = g else pair = { kind = "cards", items = { g } }; rows[#rows + 1] = pair end
     end
     for _, r in ipairs(rows) do if r.kind == "cards" then self:Fit(r) end end
-    self.box:SetDataProvider(CreateDataProvider(rows), ScrollBoxConstants.RetainScrollPosition)
+    -- other filters or search: from the top. Anything else keeps your place.
+    local now = self.query .. "|" .. self.chipBar.key
+    self.box:SetDataProvider(CreateDataProvider(rows), now == self.listKey and ScrollBoxConstants.RetainScrollPosition or ScrollBoxConstants.DiscardScrollPosition)
+    self.listKey = now
     local selVisible = false
     for _, g in ipairs(visible) do if g == RepView.selected then selVisible = true end end
-    if not selVisible then RepView.selected = visible[1] end
+    if not selVisible then RepView.selected, self.previewEntry = visible[1], nil; self.det.scroll:SetVerticalScroll(0) end
     self:ShowFaction(RepView.selected)
     return #visible
 end

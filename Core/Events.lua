@@ -6,7 +6,7 @@
 -- expansion is only named in Blizzard's description ("...past dungeons from
 -- the Dragonflight expansion", "...from Classic World of Warcraft"). We match
 -- the expansion words in that description. A note we can't match never
--- produces an "on now" claim.
+-- produces an "active" claim.
 
 local _, ns = ...
 ns = ns or {}
@@ -35,18 +35,23 @@ local HOLIDAYS = { "Feast of Winter Veil", "Hallow's End", "Brewfest", "Lunar Fe
 
 -- What a vendor note needs: { kind = "timewalking", words = {...}, label } or
 -- { kind = "holiday", title } or nil (a place note like "Founder's Point only").
+-- A vendor who comes with several holidays has them all in labels, and in the label.
 function Events.Requirement(note)
     if type(note) ~= "string" then return nil end
     local tw = note:match("^(.-) Timewalking only")
     if tw and TIMEWALKING[tw] then return { kind = "timewalking", words = TIMEWALKING[tw], label = tw .. " Timewalking" } end
-    for _, h in ipairs(HOLIDAYS) do
-        if note:find(h, 1, true) then return { kind = "holiday", title = h, label = h } end
-    end
-    return nil
+    local found = {}
+    for _, h in ipairs(HOLIDAYS) do if note:find(h, 1, true) then found[#found + 1] = h end end
+    if #found == 0 then return nil end
+    table.sort(found)
+    return { kind = "holiday", title = found[1], label = table.concat(found, ", "), labels = #found > 1 and found or nil }
 end
 
 local function matches(req, e)
-    if req.kind == "holiday" then return e.title == req.title end
+    if req.kind == "holiday" then
+        for _, title in ipairs(req.labels or { req.title }) do if e.title == title then return true end end
+        return false
+    end
     if e.title ~= "Timewalking Dungeon Event" then return false end
     for _, w in ipairs(req.words) do
         if (e.description or ""):find(w, 1, true) then return true end
@@ -60,14 +65,14 @@ end
 function Events.Status(note, now, events)
     local req = Events.Requirement(note)
     if not req then return nil end
-    local soonest
+    local soonest, label -- one of several holidays: the active one, else the next one
     for _, e in ipairs(events or Events.list) do
         if matches(req, e) then
-            if e.startTime <= now and now < e.endTime then return { on = true, ends = e.endTime, label = req.label } end
-            if e.startTime > now and (not soonest or e.startTime < soonest) then soonest = e.startTime end
+            if e.startTime <= now and now < e.endTime then return { on = true, ends = e.endTime, label = req.labels and e.title or req.label } end
+            if e.startTime > now and (not soonest or e.startTime < soonest) then soonest, label = e.startTime, req.labels and e.title or nil end
         end
     end
-    return { on = false, next = soonest, label = req.label }
+    return { on = false, next = soonest, label = label or req.label }
 end
 
 -- Event times are kept on the player's own clock. They can be shown on either
@@ -79,6 +84,11 @@ function Events.UseRealmTime(set)
     return saved and saved.realmTime == true or false
 end
 function Events.ClockName() return Events.UseRealmTime() and "Realm time" or "Local time" end
+function Events.FormatDay(t) -- only the day, where space is short
+    if not t then return "" end
+    if Events.UseRealmTime() then t = t + Events.shift end
+    return (date("%b %d", t):gsub(" 0", " "))
+end
 function Events.FormatTime(t)
     if not t then return "" end
     if Events.UseRealmTime() then t = t + Events.shift end

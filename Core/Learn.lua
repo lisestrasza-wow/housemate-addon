@@ -1,7 +1,7 @@
 -- Housemate: learn from the merchant window, read only.
 -- When you open a vendor, the game's own tooltip for each decor it sells says
--- what it requires ("Requires ..."). We save that, and where the vendor
--- stands, so the next answer is right for everyone on this account.
+-- what it requires ("Requires ..."). We save that, the price, and where the
+-- vendor stands, so the next answer is right for everyone on this account.
 -- Nothing is bought, clicked or sent: we only read what the game shows.
 local _, ns = ...
 local Learn = {}
@@ -77,6 +77,33 @@ function Learn.ReadMerchant()
     return m
 end
 
+-- The price of one item in the open window, in the shape of Core/SourceReader.lua.
+-- nil when the game has no price for it or didn't load all of it yet.
+local function readPrice(slot)
+    local info = C_MerchantFrame and C_MerchantFrame.GetItemInfo and C_MerchantFrame.GetItemInfo(slot)
+    if not info or hidden(info.price) or (info.stackCount or 1) ~= 1 then return nil end
+    local cost = {}
+    for i = 1, GetMerchantItemCostInfo and GetMerchantItemCostInfo(slot) or 0 do
+        local _, amount, link = GetMerchantItemCostItem(slot, i)
+        if hidden(amount) or hidden(link) or not (amount and link) then return nil end
+        local kind, id = link:match("|H(%a+):(%d+)")
+        if not (kind == "currency" or kind == "item") then return nil end
+        if amount > 0 then cost[#cost + 1] = { type = kind, id = tonumber(id), amount = amount } end
+    end
+    if (info.price or 0) > 0 then cost[#cost + 1] = { type = "money", copper = info.price } end
+    if #cost == 0 or info.hasExtendedCost and cost[1].type == "money" then return nil end
+    return cost
+end
+
+local function samePrice(a, b)
+    if not (a and b) or #a ~= #b then return false end
+    for i, p in ipairs(a) do
+        local q = b[i]
+        if p.type ~= q.type or p.id ~= q.id or p.amount ~= q.amount or p.copper ~= q.copper then return false end
+    end
+    return true
+end
+
 local function scan()
     local m = Learn.ReadMerchant()
     if not m then return end
@@ -98,6 +125,12 @@ local function scan()
             end
             local old = saved.learned[entry.recordID]
             if not old or old.vendor ~= vendor or #(old.reqs or {}) ~= #reqs then changed = true end
+            local ok2, cost = pcall(readPrice, i)
+            if ok2 and cost then
+                local at = saved.prices[entry.recordID] or {}
+                saved.prices[entry.recordID] = at
+                if not samePrice(at[vendor], cost) then at[vendor], changed = cost, true end
+            end
             saved.learned[entry.recordID] = { vendor = vendor, zone = zone, reqs = reqs, t = time() }
         end
     end

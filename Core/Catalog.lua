@@ -131,4 +131,36 @@ function Catalog.Interest(lookups, version)
     return interest
 end
 
+---------------------------------------------------------------------------
+-- Search: the same words find things in every tab. Decor, vendors, zones, factions,
+-- quests, achievements, Endeavors and events; capitals, spaces and apostrophes don't matter.
+---------------------------------------------------------------------------
+local Search = {}
+ns.Search = Search
+
+function Search.Key(s)
+    s = (s or ""):lower():gsub("\226\128\153", ""):gsub("'", ""):gsub("%s+", " ")
+    return strtrim(s)
+end
+
+-- Adds what an offer can be found by. zone: only the vendor in that zone.
+function Search.Offer(out, o, zone)
+    local function add(t) if type(t) == "string" and t ~= "" then out[#out + 1] = t end end
+    if o.kind ~= "note" then add(o.name) end
+    for _, z in ipairs(zone and { zone } or o.zones or {}) do
+        add(z)
+        local _, title = ns.Endeavor.ForVendor(o.name, z)
+        if title then add("Endeavor: " .. title) end
+    end
+    add(o.reputation and o.reputation.name); add(o.renown); add(o.requiredQuest); add(o.requiredAchievement)
+    local req = o.availability and ns.Events.Requirement(o.availability)
+    add(req and req.label)
+end
+
+-- One text to look in, from a list of words.
+function Search.Text(list)
+    for i, t in ipairs(list) do list[i] = Search.Key(t) end
+    return table.concat(list, "|")
+end
+
 return Catalog

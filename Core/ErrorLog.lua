@@ -100,8 +100,9 @@ function ErrorLog.ItemReport(entry)
     }
     local res = entry and ns.App.Result(entry)
     if res then
-        local en = ns.Endeavor and ns.Endeavor.Current()
-        if en then lines[#lines + 1] = "Neighborhood endeavor: " .. en.title .. " (" .. tostring(en.id) .. ")" end
+        for _, en in ipairs(ns.Endeavor.All()) do
+            lines[#lines + 1] = "Neighborhood endeavor: " .. en.title .. " (" .. tostring(en.id) .. (en.zone and ", " .. en.zone or "") .. ")"
+        end
         lines[#lines + 1] = "Housemate says: " .. tostring(res.verdict) .. " · status " .. tostring(ns.Browser.Bucket(entry))
         for _, e in ipairs(res.offers or {}) do
             local o = e.offer

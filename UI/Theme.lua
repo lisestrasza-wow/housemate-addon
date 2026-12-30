@@ -27,7 +27,7 @@ Theme.onActive = {} -- ... and on a selected row
 -- These tables keep their identity and only their numbers change, so a frame that
 -- was painted with one can be painted again after a change of theme.
 for _, name in ipairs({ "panel", "card", "tile", "raised", "line", "control", "hover", "accentRGB", "rich",
-    "active", "activeLine", "soft", "hoverFill", "track", "metal", "well", "cardHover", "GOLD", "GOLD_FILL", "frame" }) do Theme[name] = {} end
+    "active", "activeLine", "soft", "hoverFill", "track", "metal", "well", "cardHover", "GOLD", "GOLD_FILL", "frame", "nowFill", "nowEdge" }) do Theme[name] = {} end
 
 local function hexOf(c)
     return string.format("%02X%02X%02X", math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5))
@@ -96,6 +96,9 @@ local function readColors()
         Theme.onPanel[kind] = hexOf(fit(lib.Hex(hex), surfaces, 4.5))
         Theme.onActive[kind] = hexOf(fit(lib.Hex(hex), { c.active }, 3))
     end
+    put("nowFill", fit(lib.Hex(Theme.palette.good), { Theme.card, Theme.cardHover, c.window, c.active }, 3)) -- the Active badge
+    put("nowEdge", fit(c.window, { Theme.nowFill }, 4.5))
+    Theme.nowText = hexOf(Theme.nowEdge)
     -- Uncollected sits in the side menu, on the window itself, and on a chip
     Theme.onPanel.missing = hexOf(fit(lib.Hex(Theme.palette.missing), { c.window, c.control, Theme.card, Theme.well, Theme.cardHover }, 4.5))
     qualityHex = {}
@@ -570,7 +573,12 @@ function Theme.CopyButton(parent, words, width)
 end
 
 -- One set of status words, colors and icons for every tab (Catalog, Vendors, Reputation).
-Theme.STATUS_ORDER = { "canNow", "close", "cantYet", "others" }
+Theme.STATUS_ORDER = { "canNow", "close", "cantYet", "otherSide", "others" }
+-- The faction the picked character doesn't belong to (nil for a character without one).
+function Theme.OtherSide()
+    local me = ns.App and ns.App.Picked and ns.App.Picked()
+    return me and (me.faction == "Alliance" and "Horde" or me.faction == "Horde" and "Alliance") or nil
+end
 Theme.STATUS = {
     collected = { label = "Collected", color = "good", atlas = "common-icon-checkmark" },
     missing = { label = "Uncollected", color = "missing" }, -- a filter only: the four statuses below together
@@ -578,11 +586,26 @@ Theme.STATUS = {
     close = { label = "Close", color = "warn" },
     cantYet = { label = "Can't Get Yet", color = "restrict", atlas = "activities-icon-lock" },
     others = { label = "Others", color = "other" },
+    -- "Horde Only" for an Alliance character, "Alliance Only" for a Horde one
+    otherSide = setmetatable({ color = "neutral" }, { __index = function(_, k)
+        local side = (k == "label" or k == "atlas") and Theme.OtherSide()
+        if k == "label" then return side and side .. " Only" or "Other Faction Only" end
+        return side and Theme.ATLAS[side] or nil
+    end }),
 }
 
 -- Does something with this status belong under the Status row picked (nil = all)?
 function Theme.StatusFits(pick, status)
     return pick == nil or pick == status or (pick == "missing" and status ~= "collected")
+end
+
+-- The Status rows after Collected and Uncollected, the same in every tab.
+function Theme.StatusRows(side, counts, pick, onClick)
+    for _, k in ipairs(Theme.STATUS_ORDER) do
+        if k ~= "otherSide" or Theme.OtherSide() then
+            side:Row({ text = Theme.STATUS[k].label, count = counts[k], on = pick == k, st = k, onClick = onClick(k) })
+        end
+    end
 end
 
 -- One rule for every count, bar and percent: green when complete, yellow from half, red
@@ -622,7 +645,7 @@ function Theme.SetPill(p, statusKey, count, maxW, override)
     if Theme.STATUS_ICON and Theme.STATUS_ICON[statusKey] then
         Theme.SetStatusIcon(p.icon, statusKey); p.dot:Hide(); iw = 17
     elseif s.atlas and Theme.HasAtlas(s.atlas) then
-        p.icon:SetAtlas(s.atlas); p.icon:Show(); p.dot:Hide(); iw = 17
+        p.icon:SetTexCoord(0, 1, 0, 1); p.icon:SetAtlas(s.atlas); p.icon:SetVertexColor(1, 1, 1); p.icon:Show(); p.dot:Hide(); iw = 17
     else
         p.icon:Hide(); p.dot:SetVertexColor(Theme.TextRGB(ink)); p.dot:Show(); iw = 14
     end
@@ -632,6 +655,17 @@ function Theme.SetPill(p, statusKey, count, maxW, override)
     if maxW and w > maxW then w = maxW; p.text:SetWidth(maxW - 14 - iw); p.text:SetWordWrap(false) end
     p:SetWidth(w)
     p:Show()
+end
+
+-- "Active" (an Endeavor or event you can visit now): the only solid badge, so it stands out from the outlined statuses beside it.
+function Theme.NowBadge(parent)
+    local b = CreateFrame("Frame", nil, parent)
+    b.text = b:CreateFontString(nil, "OVERLAY", "HousemateTag"); b.text:SetPoint("CENTER", 0, 0)
+    b.text:SetText("Active")
+    Theme.Flat(b, Theme.nowFill, Theme.nowEdge) -- the edge has the color of the word: the badge stands out on any custom color too
+    Theme.OnTheme(function() b.text:SetTextColor(Theme.RGB(Theme.nowText)) end)
+    b:SetSize(b.text:GetStringWidth() + 14, 20)
+    return b
 end
 
 -- A card's other statuses, after c.pill. n: how many decor per status, room: the width for all
@@ -680,6 +714,11 @@ Theme.STATUS_ICON = {
 -- onActive: the icon is on a selected row.
 function Theme.SetStatusIcon(tex, key, onActive)
     local path, s = Theme.STATUS_ICON[key], Theme.STATUS[key]
+    if key == "otherSide" then -- that faction's own crest, in its own colors
+        if not (s.atlas and Theme.HasAtlas(s.atlas)) then tex:Hide(); return false end
+        tex:SetTexCoord(0, 1, 0, 1); tex:SetAtlas(s.atlas); tex:SetVertexColor(1, 1, 1); tex:Show()
+        return true
+    end
     if not (path and s) then tex:Hide(); return false end
     tex:SetTexture(path); tex:SetTexCoord(0, 1, 0, 1)
     tex:SetVertexColor(Theme.RGB((onActive and Theme.onActive or Theme.onPanel)[s.color] or s.color)); tex:Show()
@@ -735,6 +774,10 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
     bar.chips = bar.chips or {}
     for _, c in ipairs(bar.chips) do c:Hide() end
     if bar.clear then bar.clear:Hide() end
+    local names = {}
+    for i, p in ipairs(picks) do names[i] = p.text end
+    table.sort(names)
+    bar.key = table.concat(names, "|") -- changes when you pick something else
     if #picks == 0 then bar:Hide(); bar:SetHeight(1); return 0 end
     bar:Show()
     local function chip(i)
@@ -770,7 +813,7 @@ function Theme.FilterChips(bar, picks, clearAll, refresh)
         elseif (p.src or p.prof) and Theme.SetSourceIcon(icon, p.src, p.prof) then iw = 19
         elseif p.atlas and Theme.HasAtlas(p.atlas) then icon:SetAtlas(p.atlas); icon:SetSize(p.icon and 16 or 14, p.icon and 16 or 14); icon:Show(); iw = p.icon and 20 or 19
         elseif p.art then Theme.SetArt(icon, p.art); icon:SetSize(16, 16); icon:Show(); iw = 20
-        elseif p.tex then icon:SetTexture(p.tex); icon:SetTexCoord(0.07, 0.93, 0.07, 0.93); icon:Show(); iw = 19
+        elseif p.tex then Theme.SetIcon(icon, p.icon or p); icon:Show(); iw = 19
         elseif p.color then icon:SetColorTexture(Theme.RGB(p.color)); icon:SetSize(8, 8); icon:Show(); iw = 13
         else icon:Hide() end
         c.inset = 9 + iw
@@ -843,7 +886,7 @@ function Sidebar:Header(text, folded, fold)
     r.sign:SetText(fold and (folded and "+" or "–") or "")
     return self:Place(r, 28)
 end
--- o: text, count (or fold: "+" or "–", or owned and total), on, indent, onClick, sub (a second, quiet line),
+-- o: text, count (or fold: "+" or "–", or owned and total), on, indent, onClick, sub (a second, quiet line), now (the Active badge before it),
 -- dim (you have none), tip / tipBody, and one icon: st (a status), atlas, tex (an
 -- icon file), art (our own picture), icon (from TagIcon or EventIcon), or src / prof (a source or profession).
 function Sidebar:Row(o)
@@ -856,6 +899,7 @@ function Sidebar:Row(o)
         r.label:SetPoint("RIGHT", r.count, "LEFT", -6, 0)
         r.mark = r:CreateTexture(nil, "OVERLAY")
         r.sub = r:CreateFontString(nil, "OVERLAY", "HousemateMuted"); r.sub:SetPoint("BOTTOMLEFT", 9, 5)
+        r.now = Theme.NowBadge(r); r.now:EnableMouse(false); r.now:SetHeight(17)
         local paint = r.Paint
         function r:Paint() -- LiseUI puts the label at the left edge: move it past our icon
             paint(self)
@@ -868,29 +912,32 @@ function Sidebar:Row(o)
         end
         self.rows[self.nRow] = r
     end
-    local x, y, mark, w = 9 + (o.indent or 0), o.sub and 7 or 0, r.mark, 0
+    local x, y, mark, w = 9 + (o.indent or 0), o.now and 10 or o.sub and 7 or 0, r.mark, 0
     mark:SetTexCoord(0, 1, 0, 1); mark:SetVertexColor(1, 1, 1)
     if o.icon then o.atlas, o.tex, o.art = o.icon.atlas, o.icon.tex, o.icon.art end
     if o.st and Theme.SetStatusIcon(mark, o.st, o.on) then w = 15
     elseif (o.src or o.prof) and Theme.SetSourceIcon(mark, o.src, o.prof) then w = 16
     elseif o.atlas and Theme.HasAtlas(o.atlas) then mark:SetAtlas(o.atlas); w = o.icon and 18 or 15
     elseif o.art then Theme.SetArt(mark, o.art); w = o.art == Theme.BOTH and 15 or 18
-    elseif o.tex then mark:SetTexture(o.tex); mark:SetTexCoord(0.07, 0.93, 0.07, 0.93); w = 18 end
+    elseif o.tex then Theme.SetIcon(mark, o.icon or o); w = 18 end
     mark:SetShown(w > 0)
     if w > 0 then mark:SetSize(w, w); mark:ClearAllPoints(); mark:SetPoint("LEFT", x, y); x = x + w + 6 end
     mark:SetAlpha(o.dim and 0.5 or 1)
     r.textX, r.textY, r.dim = x, y, o.dim
     r.label:SetText(o.text)
+    if o.total == 0 then o.owned, o.total, o.count = nil, nil, 0 end -- nothing matches: a plain 0, not a green one
     r.stop = o.total and Theme.CountColor(o.owned, o.total)
     r:SetCount(o.fold or o.total and Theme.CountText(o.owned, o.total, "/") or o.count and Theme.Number(o.count) or "")
     r:SetTooltip(o.tip, o.tipBody)
-    r.sub:SetText(o.sub or ""); r.sub:SetPoint("BOTTOMLEFT", x, 5)
+    r.now:SetShown(o.now == true); r.now:SetPoint("BOTTOMLEFT", x, 4)
+    r.sub:SetText(o.sub or ""); r.sub:SetPoint("BOTTOMLEFT", x + (o.now and r.now:GetWidth() + 7 or 0), o.now and 6 or 5)
     r:SetScript("OnClick", o.onClick)
-    r:SetActive(o.on) -- also paints
     -- a long name goes on two lines instead of ending in "..."
-    local wrap = not o.sub and r.label:GetUnboundedStringWidth() > self.content:GetWidth() - x - r.count:GetStringWidth() - 14
+    local wrap = r.label:GetUnboundedStringWidth() > self.content:GetWidth() - x - r.count:GetStringWidth() - 14
+    if wrap and o.sub then r.textY = o.now and 11 or 9 end
+    r:SetActive(o.on) -- also paints
     r.label:SetWordWrap(wrap)
-    return self:Place(r, o.sub and 42 or wrap and 40 or 27)
+    return self:Place(r, o.now and (wrap and 62 or 48) or o.sub and (wrap and 56 or 42) or wrap and 40 or 27)
 end
 
 -- Expansions: Blizzard's order (expansion level), a color each, and the
@@ -961,6 +1008,17 @@ function Theme.EventIcon(label)
     if EVENT_ICON[label] then return { tex = EVENT_ICON[label] } end
     local tw = label:match("^(.-) Timewalking")
     return { art = tw and Theme.ExpArt(TIMEWALKING[tw] or tw) or (Theme.MEDIA .. "exp_events") }
+end
+-- Blizzard's own picture of each Endeavor, by ID. crop: the part that shows (left, right, top,
+-- bottom); two are only in the game as wide paintings. Candle Culture and Vacation Season have no
+-- picture of their own: the kobold candle and a tortollan.
+local ENDEAVOR_ICON = { [12] = { tex = 5948076 }, [13] = { tex = 7301740 }, [15] = { tex = 7301737 }, [16] = { tex = 7301738 },
+    [17] = { tex = 7301741 }, [18] = { tex = 7413585 }, [19] = { tex = 7413586 },
+    [20] = { tex = 7868999, crop = { 0.5, 1, 0, 1 } }, [22] = { tex = 7926497, crop = { 0.453, 0.953, 0, 1 } }, [24] = { tex = 2065631 } }
+function Theme.EndeavorIcon(id) return ENDEAVOR_ICON[id] or { art = Theme.MEDIA .. "exp_events" } end
+local PLAIN = { 0.07, 0.93, 0.07, 0.93 } -- a square game icon without its border
+function Theme.SetIcon(tex, icon)
+    if icon.art then Theme.SetArt(tex, icon.art) else tex:SetTexture(icon.tex); tex:SetTexCoord(unpack(icon.crop or PLAIN)); tex:SetVertexColor(1, 1, 1) end
 end
 function Theme.ExpLogo(name)
     local k = expKey(name)

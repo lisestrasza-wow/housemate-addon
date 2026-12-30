@@ -1,5 +1,5 @@
 -- Housemate: the Settings window. Appearance (theme, saved themes, colors) comes
--- ready-made from LiseUI and saves itself in HousemateDB.appearance. Maps is ours.
+-- ready-made from LiseUI and saves itself in HousemateDB.appearance. Maps and Event Times are ours.
 
 local _, ns = ...
 local Settings = {}
@@ -15,7 +15,7 @@ function Settings.Toggle(browser)
         -- HIGH: the game's color picker has to open above it
         window = ns.theme:CreateWindow({
             name = "HousemateSettings", parent = browser, title = "Settings",
-            icon = ns.Theme.MEDIA .. "housemate_64", width = 348, height = 402, strata = "HIGH",
+            icon = ns.Theme.MEDIA .. "housemate_64", width = 348, height = 464, strata = "HIGH",
         })
         window:SetFrameLevel(600)
         window:ClearAllPoints()
@@ -33,6 +33,13 @@ function Settings.Toggle(browser)
             tooltip = "Vendors on Minimap", tooltipBody = "Shows vendors near you with decor you don't have yet.",
             onChange = function(on) ns.MinimapVendors.On(on) end,
         }):SetPoint("TOPLEFT", 0, -318)
+        local clock = ns.theme:CreateSection(window.content, "Event Times")
+        clock:SetPoint("TOPLEFT", 0, -356); clock:SetWidth(320)
+        ns.theme:CreateToggle(window.content, {
+            text = "Realm Time", checked = ns.Events.UseRealmTime(), width = 320,
+            tooltip = "Realm Time", tooltipBody = "Shows event dates and times on the realm's clock. Off: your own clock.",
+            onChange = function(on) ns.Events.UseRealmTime(on); ns.Browser.Refresh() end,
+        }):SetPoint("TOPLEFT", 0, -380)
     end
     window:Show()
 end

@@ -192,54 +192,52 @@ end
 ---------------------------------------------------------------------------
 local function groupActive(g) for _ in pairs(Browser.filters[g] or {}) do return true end return false end
 
--- The groups with something picked, worked out once per redraw.
-local function activeTagGroups()
-    local list = {}
+local function anyOf(picked, set) for k in pairs(picked) do if set[k] then return true end end return false end
+local groupOfTag = {} -- [tagID] = its group's name
+
+-- The filters with something picked, worked out once per redraw: { key = the section, test = fits(facts, entry) }.
+local function activeFilters()
+    local list, picks = {}, Browser.filters
+    local function add(key, test) if groupActive(key) then list[#list + 1] = { key = key, test = test } end end
+    add("side", function(f) return picks.side[f.side] end)
+    add("size", function(_, e) return picks.size[e.info.size] end)
+    add("patch", function(_, e) return picks.patch[ns.Patches.Of(e.recordID) or 0] end)
+    add("cost", function(f) return anyOf(picks.cost, f.cost) end)
+    add("source", function(f) return anyOf(picks.source, f.kinds) or picks.source.event and f.event end)
+    add("prof", function(f) return anyOf(picks.prof, f.profs) end)
     for _, g in ipairs(tagGroups) do
-        if groupActive(g.groupName) then list[#list + 1] = Browser.filters[g.groupName] end
+        local name = g.groupName
+        add(name, function(f) return anyOf(picks[name], f.tags) end)
     end
-    return list, groupActive("source"), groupActive("prof"), groupActive("size"), groupActive("side"), groupActive("cost"), groupActive("patch")
+    if status then list[#list + 1] = { key = "status", test = function(_, e) return T.StatusFits(status, (bucket(e))) end } end
+    return list
 end
 
--- Returns true when the entry passes everything but Source, and true when it passes Source too.
-local function passesFilters(entry, groups, bySource, byProf, bySize, bySide, byCost, byPatch)
+-- nil: it fits. Else the first filter it doesn't fit, and true when it fails more than that one (or the search).
+local function failing(entry, list)
     local f = facts(entry)
     if query ~= "" then
-        local hit = f.name:find(query, 1, true)
-        if not hit then for _, s in ipairs(f.sources) do if s:find(query, 1, true) then hit = true; break end end end
-        if not hit then return false end
-    end
-    if byCost then -- any of the picked currencies
-        local any = false
-        for k in pairs(Browser.filters.cost) do if f.cost[k] then any = true; break end end
-        if not any then return false end
-    end
-    if bySide and not Browser.filters.side[f.side] then return false end
-    if bySize and not Browser.filters.size[entry.info.size] then return false end
-    if byPatch and not Browser.filters.patch[ns.Patches.Of(entry.recordID) or 0] then return false end
-    for _, picked in ipairs(groups) do
-        local any = false
-        for tagID in pairs(picked) do if f.tags[tagID] then any = true; break end end
-        if not any then return false end
-    end
-    if bySource then
-        local any = false
-        for k in pairs(Browser.filters.source) do
-            if k == "event" then any = any or f.event else any = any or f.kinds[k] end
+        if not f.find then
+            local words = { entry.info.name or "" }
+            for _, s in ipairs(f.sources) do words[#words + 1] = s end
+            for _, o in ipairs(entry.fixed.offers or {}) do ns.Search.Offer(words, o) end
+            f.find = ns.Search.Text(words)
         end
-        if not any then return true, false end
+        if not f.find:find(query, 1, true) then return "search", true end
     end
-    if byProf then
-        local any = false
-        for p in pairs(Browser.filters.prof) do any = any or f.profs[p] end
-        if not any then return true, false end
+    local miss
+    for _, g in ipairs(list) do
+        if not g.test(f, entry) then
+            if miss then return miss, true end
+            miss = g.key
+        end
     end
-    return true, true
+    return miss, false
 end
 
 -- Sorting: the catalog is put in name order once, then each redraw only has to
 -- group it by rank (a whole number, lowest first). Same-rank items stay in name order.
-local RANK = { canNow = 1, close = 2, others = 3, cantYet = 4, collected = 5 }
+local RANK = { canNow = 1, close = 2, others = 3, cantYet = 4, otherSide = 5, collected = 6 }
 local function sortRank(entry)
     if sortBy == "name" or sortBy == "nameDesc" then return 1 end
     if sortBy == "canGet" then return RANK[bucket(entry)] or 3 end
@@ -257,7 +255,7 @@ local function sortRank(entry)
         return best
     end
     if query == "" then return 3 end
-    local at = f.name:find(query, 1, true)
+    local at = ns.Search.Key(f.name):find(query, 1, true)
     return at == 1 and 1 or at and 2 or 3
 end
 
@@ -275,36 +273,59 @@ local function nameOrder()
     return byName
 end
 
--- Counts follow the other filters: Status counts use the Source picks, and
--- Source counts use the Status pick, so every number matches what you'd see.
+-- Every count follows the other filters: a section's numbers leave out only its own picks, so
+-- each number is what you'd see after a click.
 local function results()
-    local counts = { collected = 0, canNow = 0, close = 0, cantYet = 0, others = 0, all = 0, source = {}, prof = {} }
-    local groups, bySource, byProf, bySize, bySide, byCost, byPatch = activeTagGroups()
+    local counts = { collected = 0, canNow = 0, close = 0, cantYet = 0, otherSide = 0, others = 0, all = 0, source = {}, prof = {}, cost = {}, side = {},
+        size = {}, ownedSize = {}, patch = {}, ownedPatch = {}, tags = {}, ownedTags = {}, exp = 0, ownedExp = 0 }
+    local filters = activeFilters()
     local ranks, byRank = {}, {}
     local only = listNow()
+    if not next(groupOfTag) then
+        for _, g in ipairs(tagGroups) do for _, t in pairs(g.tags or {}) do if t.tagID then groupOfTag[t.tagID] = g.groupName end end end
+    end
+    local function plus(set, k) if k then set[k] = (set[k] or 0) + 1 end end
     for _, entry in ipairs(nameOrder()) do
-        local pass, passSource
-        if not only or only[entry.recordID] then
-            pass, passSource = passesFilters(entry, groups, bySource, byProf, bySize, bySide, byCost, byPatch)
-        end
-        if pass then
-            local b = bucket(entry)
-            local wanted = T.StatusFits(status, b)
-            if wanted then
-                local f = facts(entry)
-                for k in pairs(f.kinds) do counts.source[k] = (counts.source[k] or 0) + 1 end
-                if f.event then counts.source.event = (counts.source.event or 0) + 1 end
-                for p in pairs(f.profs) do counts.prof[p] = (counts.prof[p] or 0) + 1 end
-            end
-            if passSource then
+        local miss, more = nil, true
+        if not only or only[entry.recordID] then miss, more = failing(entry, filters) end
+        if not more then
+            local f, info = facts(entry), entry.info
+            local isOwned = owned(info) > 0
+            if not miss or miss == "status" then
                 counts.all = counts.all + 1
-                counts[b] = counts[b] + 1
-                if wanted then
-                    local r = sortRank(entry)
-                    local group = byRank[r]
-                    if not group then group = {}; byRank[r] = group; ranks[#ranks + 1] = r end
-                    group[#group + 1] = entry
+                plus(counts, (bucket(entry)))
+            end
+            if not miss or miss == "source" then
+                for k in pairs(f.kinds) do plus(counts.source, k) end
+                if f.event then plus(counts.source, "event") end
+            end
+            if not miss or miss == "prof" then for p in pairs(f.profs) do plus(counts.prof, p) end end
+            if not miss or miss == "cost" then for k in pairs(f.cost) do plus(counts.cost, k) end end
+            if not miss or miss == "side" then plus(counts.side, f.side) end
+            if not miss or miss == "size" then
+                plus(counts.size, info.size)
+                if isOwned then plus(counts.ownedSize, info.size) end
+            end
+            if not miss or miss == "patch" then
+                local p = ns.Patches.Of(entry.recordID)
+                plus(counts.patch, p)
+                if isOwned then plus(counts.ownedPatch, p) end
+            end
+            if not miss or miss == "Expansion" then
+                counts.exp = counts.exp + 1
+                if isOwned then counts.ownedExp = counts.ownedExp + 1 end
+            end
+            for id in pairs(f.tags) do
+                if not miss or groupOfTag[id] == miss then
+                    plus(counts.tags, id)
+                    if isOwned then plus(counts.ownedTags, id) end
                 end
+            end
+            if not miss then
+                local k = sortRank(entry)
+                local group = byRank[k]
+                if not group then group = {}; byRank[k] = group; ranks[#ranks + 1] = k end
+                group[#group + 1] = entry
             end
         end
     end
@@ -485,7 +506,7 @@ local function fillTile(tile, entry)
             if b == "close" and p then tile.bar:SetProgress(p); tile.bar:Show() end
         end
         tip = T.STATUS[b] and T.STATUS[b].label or ""
-        if b ~= "canNow" and detail and detail ~= "" then tip = tip .. ": " .. detail end
+        if b ~= "canNow" and b ~= "otherSide" and detail and detail ~= "" then tip = tip .. ": " .. detail end
     end
     tile.tip = tip
     markTile(tile)
@@ -520,7 +541,7 @@ local SOURCES = {
     { "drop", "Drop" }, { "treasure", "Treasure" }, { "promotion", "Promotion" }, { "shop", "Shop" }, { "event", "Event" },
 }
 -- Which side can get it. An Alliance and a Horde seller together make "Both".
-local SIDES = { { "Alliance", "Alliance Only" }, { "Horde", "Horde Only" }, { "both", "Both Factions" } }
+local SIDES = { { "Alliance", "Alliance" }, { "Horde", "Horde" }, { "both", "Neutral" } }
 -- Newest first, like Blizzard's currency list. Miscellaneous: not from one expansion.
 local MISC = "Miscellaneous"
 local COST_GROUPS = { MISC, "Midnight", "The War Within", "Dragonflight", "Shadowlands", "Battle for Azeroth", "Legion",
@@ -537,8 +558,6 @@ local function costInfo(key)
     end
     return kind, id, T.ItemName(id) or "...", C_Item.GetItemIconByID(id)
 end
-local STATUS = {}
-for _, k in ipairs(T.STATUS_ORDER) do STATUS[#STATUS + 1] = { k, T.STATUS[k].label, T.STATUS[k].color } end
 
 local sidebar
 
@@ -553,35 +572,23 @@ local function header(text, key)
     sidebar:Header(text, key and collapsed[key], key and function() collapsed[key] = not collapsed[key]; Browser.Refresh() end)
 end
 
-local staticCounts
+local staticCounts -- which rows the side menu has: everything in this view, whatever the filters
 function Browser.ResetCounts() staticCounts = nil end -- also when the view or the saved list changes
 local function computeStatic()
-    staticCounts = { all = 0, owned = 0, cost = {}, side = {}, source = {}, prof = {}, size = {}, tags = {}, ownedSize = {}, ownedTags = {}, patch = {}, ownedPatch = {} }
+    staticCounts = { cost = {}, source = {}, prof = {}, size = {}, tags = {}, patch = {} }
     local only = listNow()
     for _, entry in pairs(ns.Catalog.entries) do
-      if not only or only[entry.recordID] then
-        local f = facts(entry)
-        local isOwned = owned(entry.info) > 0
-        staticCounts.all = staticCounts.all + 1
-        if isOwned then
-            staticCounts.owned = staticCounts.owned + 1
-            local p2 = ns.Patches.Of(entry.recordID)
-            if p2 then staticCounts.ownedPatch[p2] = (staticCounts.ownedPatch[p2] or 0) + 1 end
-            local s2 = entry.info.size
-            if s2 then staticCounts.ownedSize[s2] = (staticCounts.ownedSize[s2] or 0) + 1 end
-            for id in pairs(f.tags) do staticCounts.ownedTags[id] = (staticCounts.ownedTags[id] or 0) + 1 end
+        if not only or only[entry.recordID] then
+            local f = facts(entry)
+            for k in pairs(f.kinds) do staticCounts.source[k] = true end
+            if f.event then staticCounts.source.event = true end
+            for p in pairs(f.profs) do staticCounts.prof[p] = true end
+            for k in pairs(f.cost) do staticCounts.cost[k] = (staticCounts.cost[k] or 0) + 1 end -- also their order
+            for id in pairs(f.tags) do staticCounts.tags[id] = true end
+            local p, s = ns.Patches.Of(entry.recordID), entry.info.size
+            if p then staticCounts.patch[p] = true end
+            if s then staticCounts.size[s] = true end
         end
-        for k in pairs(f.kinds) do staticCounts.source[k] = (staticCounts.source[k] or 0) + 1 end
-        if f.event then staticCounts.source.event = (staticCounts.source.event or 0) + 1 end
-        for p in pairs(f.profs) do staticCounts.prof[p] = (staticCounts.prof[p] or 0) + 1 end
-        for k in pairs(f.cost) do staticCounts.cost[k] = (staticCounts.cost[k] or 0) + 1 end
-        staticCounts.side[f.side] = (staticCounts.side[f.side] or 0) + 1
-        local p = ns.Patches.Of(entry.recordID)
-        if p then staticCounts.patch[p] = (staticCounts.patch[p] or 0) + 1 end
-        local s = entry.info.size
-        if s then staticCounts.size[s] = (staticCounts.size[s] or 0) + 1 end
-        for id in pairs(f.tags) do staticCounts.tags[id] = (staticCounts.tags[id] or 0) + 1 end
-      end
     end
 end
 
@@ -592,10 +599,10 @@ local function heldText(kind, id)
     return "Balance: " .. T.Number(kind == "money" and math.floor(n / 10000) or n), n == 0 -- the row already has the icon
 end
 
-local function buildCurrency()
+local function buildCurrency(counts)
     local function row(key, kind, id, name, icon, atlas, indent)
         local sub, none = heldText(kind, id)
-        sidebar:Row({ text = name, count = staticCounts.cost[key] or 0, on = isOn("cost", key), indent = indent, atlas = atlas, tex = icon,
+        sidebar:Row({ text = name, count = counts.cost[key] or 0, on = isOn("cost", key), indent = indent, atlas = atlas, tex = icon,
             sub = sub, dim = none, tip = name, onClick = function() toggle("cost", key) end })
     end
     row("gold", "money", nil, "Gold", nil, "coin-gold")
@@ -635,18 +642,16 @@ local function buildSide(counts)
     sidebar:Row({ text = "Collected", count = counts.collected, on = status == "collected", st = "collected", onClick = pick("collected") })
     sidebar:Row({ text = "Uncollected", count = counts.all - counts.collected, on = status == "missing", st = "missing", onClick = pick("missing") })
     sidebar:Line()
-    for _, s in ipairs(STATUS) do
-        sidebar:Row({ text = s[2], count = counts[s[1]], on = status == s[1], st = s[1], onClick = pick(s[1]) })
-    end
+    T.StatusRows(sidebar, counts, status, pick)
     sidebar:Gap()
 
     header("Currency", "Currency")
-    if not collapsed.Currency then buildCurrency() end
+    if not collapsed.Currency then buildCurrency(counts) end
     sidebar:Gap()
 
     header("Faction", "Faction")
     for _, s in ipairs(collapsed.Faction and {} or SIDES) do
-        sidebar:Row({ text = s[2], count = staticCounts.side[s[1]] or 0, on = isOn("side", s[1]), atlas = T.ATLAS[s[1]], art = s[1] == "both" and T.BOTH or nil,
+        sidebar:Row({ text = s[2], count = counts.side[s[1]] or 0, on = isOn("side", s[1]), atlas = T.ATLAS[s[1]], art = s[1] == "both" and T.BOTH or nil,
             onClick = function() toggle("side", s[1]) end })
     end
     sidebar:Gap()
@@ -662,11 +667,11 @@ local function buildSide(counts)
                 onClick = function()
                     if not prof then return toggle("source", s[1]) end
                     -- Profession: the first click filters and opens its list, the next one undoes both
-                    local open = collapsed.profession
-                    collapsed.profession = not open
+                    local on = not isOn("source", "profession")
+                    collapsed.profession = not on
                     Browser.filters.source = Browser.filters.source or {}
-                    Browser.filters.source.profession = open or nil
-                    if not open then Browser.filters.prof = {} end
+                    Browser.filters.source.profession = on or nil
+                    if not on then Browser.filters.prof = {} end
                     Browser.Refresh()
                 end })
             if s[1] == "profession" and not collapsed.profession then
@@ -690,11 +695,11 @@ local function buildSide(counts)
         table.sort(tags, function(a, b) return (a.orderIndex or 0) < (b.orderIndex or 0) or ((a.orderIndex or 0) == (b.orderIndex or 0) and (a.tagName or "") < (b.tagName or "")) end)
         local exp = g.groupName == "Expansion"
         if exp then
-            sidebar:Row({ text = "All Expansions", owned = staticCounts.owned, total = staticCounts.all, on = not groupActive("Expansion"), art = T.EXP_ALL,
+            sidebar:Row({ text = "All Expansions", owned = counts.ownedExp, total = counts.exp, on = not groupActive("Expansion"), art = T.EXP_ALL,
                 onClick = function() Browser.filters.Expansion = {}; Browser.Refresh() end })
         end
         for _, t in ipairs(tags) do
-            local have, total = staticCounts.ownedTags[t.tagID] or 0, staticCounts.tags[t.tagID]
+            local have, total = counts.ownedTags[t.tagID] or 0, counts.tags[t.tagID] or 0
             sidebar:Row({ text = t.tagName or "", icon = T.TagIcon(t.tagID), on = isOn(g.groupName, t.tagID), onClick = function() toggle(g.groupName, t.tagID) end,
                 art = exp and T.ExpArt(t.tagName) or nil, owned = have, total = total,
                 tip = t.tagName, tipBody = T.Number(have) .. " of " .. T.Number(total) .. " decor collected" })
@@ -704,8 +709,8 @@ local function buildSide(counts)
     local function patchSection()
         header("Patch", "Patch")
         for i, name in ipairs(collapsed.Patch and {} or ns.Patches.NAMES) do
-            local have, total = staticCounts.ownedPatch[i] or 0, staticCounts.patch[i]
-            if total then
+            local have, total = counts.ownedPatch[i] or 0, counts.patch[i] or 0
+            if staticCounts.patch[i] then
                 sidebar:Row({ text = name, owned = have, total = total, on = isOn("patch", i), onClick = function() toggle("patch", i) end,
                     tip = "Added in " .. name, tipBody = T.Number(have) .. " of " .. T.Number(total) .. " decor collected" })
             end
@@ -719,7 +724,7 @@ local function buildSide(counts)
             if not collapsed.Size then
                 for _, s in ipairs({ 65, 66, 67, 68, 69 }) do
                     if staticCounts.size[s] then
-                        local have, total = staticCounts.ownedSize[s] or 0, staticCounts.size[s]
+                        local have, total = counts.ownedSize[s] or 0, counts.size[s] or 0
                         sidebar:Row({ text = T.SIZE[s], icon = T.TagIcon(s), owned = have, total = total, on = isOn("size", s), onClick = function() toggle("size", s) end,
                             tip = T.SIZE[s], tipBody = T.Number(have) .. " of " .. T.Number(total) .. " decor collected" })
                     end
@@ -937,7 +942,11 @@ local function setFor(key)
 end
 
 local function charText(c)
-    return (T.Atlas(T.ATLAS[c.faction or ""] or "", 14) or "") .. " " .. (c.name or "")
+    local name = c.name or ""
+    for _, x in ipairs(ns.App.Characters()) do -- two characters with the same name: say the realm
+        if x.key ~= c.key and x.name == c.name and (c.realm or "") ~= "" then name = name .. " (" .. c.realm .. ")"; break end
+    end
+    return (T.Atlas(T.ATLAS[c.faction or ""] or "", 14) or "") .. " " .. name
 end
 
 -- Each character with its faction, the one you're playing first.
@@ -1003,7 +1012,7 @@ local function build()
     local mag = search:CreateTexture(nil, "OVERLAY"); mag:SetSize(14, 14); mag:SetPoint("LEFT", 10, 0)
     if T.HasAtlas("common-search-magnifyingglass") then mag:SetAtlas("common-search-magnifyingglass") else mag:Hide() end
     search.ph = theme:CreateText(search, 12, "text2"); search.ph:SetPoint("LEFT", 30, 0)
-    search.ph:SetText("Search decor, vendor, zone")
+    search.ph:SetText("Search decor, vendors, zones, factions, events")
     search.clear = theme:CreateButton(search, { kind = "text", icon = LibStub("LibLiseUI-1.0").media .. "Close", plainIcon = true,
         width = 20, height = 20, tooltip = "Clear Search", onClick = function() search:SetText(""); search:ClearFocus() end })
     search.clear:SetPoint("RIGHT", -4, 0)
@@ -1012,7 +1021,7 @@ local function build()
     search:HookScript("OnTextChanged", function(self)
         local txt = self:GetText() or ""
         self.ph:SetShown(txt == ""); self.clear:SetShown(txt ~= "")
-        query = txt:lower()
+        query = ns.Search.Key(txt)
         if query ~= "" and sortBy == "canGet" then sortBy, sortBefore = "best", "canGet"
         elseif query == "" and sortBefore then sortBy, sortBefore = sortBefore, nil end
         -- one redraw after you stop typing, not one per key
@@ -1164,8 +1173,12 @@ function Browser.Refresh()
             for _, e in ipairs(list) do shown[e.recordID] = picking[e.recordID] end
             picking = shown
         end
-        if not panel.entry and list[1] then panel.entry = list[1] end
     end
+    -- the details never show something that isn't in the list
+    local keep
+    for _, e in ipairs(list) do if panel.entry and e.recordID == panel.entry.recordID then keep = e; break end end
+    if not keep and (panel.entry or LISTS[viewKey]) then keep = list[1] end
+    panel.entry = keep
     updateListBar()
     if listBar then listBar.list = list end
     buildSide(counts)
@@ -1186,7 +1199,10 @@ function Browser.Refresh()
         for j = 0, cols - 1 do items[j + 1] = list[i + j] end
         rows[#rows + 1] = { items = items }
     end
-    scrollBox:SetDataProvider(CreateDataProvider(rows), ScrollBoxConstants.RetainScrollPosition)
+    -- other filters, search, order or tab: from the top. Anything else keeps your place.
+    local now = table.concat({ viewKey, sortBy, query, filterBar.key }, "|")
+    scrollBox:SetDataProvider(CreateDataProvider(rows), now == Browser.listKey and ScrollBoxConstants.RetainScrollPosition or ScrollBoxConstants.DiscardScrollPosition)
+    Browser.listKey = now
     if Browser.revealEntry then
         -- scroll to the row that holds the item we jumped to
         local target = Browser.revealEntry
@@ -1201,18 +1217,21 @@ function Browser.Refresh()
     if panel then panel:Render() end
 end
 
+function Browser.ClearSearch()
+    if search and search:GetText() ~= "" then search:SetText("") end
+    query = ""
+end
+
 -- Open an item in the Catalog from another tab: clear what would hide it,
 -- select it and scroll to it.
 function Browser.Reveal(entry)
     if not frame then build() end
     useView("Catalog")
     -- only clear the filters when they would hide it
-    local pass, passSource = passesFilters(entry, activeTagGroups())
-    if not (pass and passSource and T.StatusFits(status, (bucket(entry)))) then
+    if failing(entry, activeFilters()) then
         status = nil
         for k in pairs(Browser.filters) do Browser.filters[k] = {} end
-        if search and search:GetText() ~= "" then search:SetText("") end
-        query = ""
+        Browser.ClearSearch()
     end
     Browser.revealEntry = entry
     panel:SetEntry(entry)
@@ -1242,6 +1261,7 @@ function Browser.Toggle(msg)
     if not frame then build() end
     if frame:IsShown() and (msg or "") == "" then frame:Hide(); return end
     frame:Show()
-    if msg and msg ~= "" then search:SetText(msg); query = msg:lower() end
+    ns.Endeavor.Refresh()
+    if msg and msg ~= "" then search:SetText(msg); query = ns.Search.Key(msg) end
     Browser.Refresh()
 end

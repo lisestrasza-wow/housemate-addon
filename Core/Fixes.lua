@@ -2,7 +2,8 @@
 --  * Corrections: known Blizzard errors, each with evidence. Shipped as data.
 --  * Faction labels: which offers are one faction's, from comparing one scan
 --    per faction (rebuilt each patch with Decor Probe). Shipped as data.
---  * Seen prices: real prices read at a vendor window (added in phase 2).
+--  * Prices: what the vendor really charges, where the catalog text is out of date
+--    (Data/Prices.lua), and the prices read at a vendor window (Core/Learn.lua).
 -- No label or fix is ever guessed: an offer with no evidence stays unlabeled.
 
 local _, ns = ...
@@ -102,6 +103,25 @@ local function withOverrides(offers, over)
     return out
 end
 
+-- The price to show: the one read at this vendor, else the stored one, else the catalog's.
+-- Gold can be lower for a character with a good standing (up to 20% off), so a price
+-- that is only that much lower is still the catalog's.
+local function realPrice(self, recordID, o)
+    local seen = self.data.prices and self.data.prices[recordID]
+    seen = seen and seen[o.name]
+    local stored = ns.VendorPrices[recordID]
+    local base = stored and stored[o.name] or o.cost
+    if not seen then return base, false end
+    local out = {}
+    for i, p in ipairs(seen) do
+        out[i] = p
+        for _, b in ipairs(p.type == "money" and base or {}) do
+            if b.type == "money" and p.copper < b.copper and p.copper >= b.copper * 0.79 then out[i] = b end
+        end
+    end
+    return out, true
+end
+
 -- Returns a new read result with fixes applied (the input is not changed).
 -- What the stored dataset (Data/ItemRequirements.lua) says this decor needs.
 local function storedNeeds(recordID, itemID, name)
@@ -135,6 +155,20 @@ function Fixes:Apply(recordID, read, itemID, name)
     local fix = self.data.corrections and self.data.corrections[recordID]
     local over = itemID and self.data.sourceOverrides and self.data.sourceOverrides[itemID]
     local list = withOverrides(read.offers or {}, over)
+    local wrong = ns.Corrections.wrongSeller[recordID]
+    if wrong then
+        local right = {}
+        for _, o in ipairs(list) do
+            local name = o.kind == "vendor" and wrong[o.name]
+            if name then
+                local v = {}
+                for k, x in pairs(o) do v[k] = x end
+                v.name, o = name, v
+            end
+            if name ~= false or o.kind ~= "vendor" then right[#right + 1] = o end
+        end
+        list = right
+    end
     -- what the catalog text leaves out: the other vendors, and the quest or achievement that gives it
     local also, gives = ns.AlsoSoldBy[recordID], ns.Corrections.rewardOf[recordID]
     local reward = ns.Corrections.anyRaceReward[recordID]
@@ -158,7 +192,10 @@ function Fixes:Apply(recordID, read, itemID, name)
             end
         end
         for _, s in ipairs(extra or {}) do
-            if not seen[s[1]] then more[#more + 1] = { kind = "vendor", name = s[1], zones = { s[2] }, cost = { { type = "money", copper = s[3] } }, fromOverride = true } end
+            if not seen[s[1]] then
+                more[#more + 1] = { kind = "vendor", name = s[1], zones = type(s[2]) == "table" and s[2] or { s[2] },
+                    cost = { type(s[3]) == "table" and s[3] or { type = "money", copper = s[3] } }, fromOverride = true }
+            end
         end
         if gives and not (hasAch and gives[1] == "achievement") and not (hasQuest and gives[1] == "quest") then
             more[#more + 1] = { kind = gives[1], name = gives[3], ids = { gives[2] }, faction = gives[4],
@@ -173,9 +210,21 @@ function Fixes:Apply(recordID, read, itemID, name)
         local place = o.kind == "vendor" and o.name and ns.Corrections.vendorZone[o.name]
         if place then o.zones = { place } end
         o.faction, o.factionSource, o.zoneFaction, o.availability = offerFaction(self, recordID, o)
+        -- a vendor who comes with several holidays sells each decor during one of them
+        if o.kind == "vendor" and ns.Corrections.holidayVendor[o.name or ""] then
+            o.availability = ns.Corrections.holidayOf[recordID] or o.availability
+        end
+        if o.kind == "vendor" then
+            for _, z in ipairs(o.zones or {}) do if ns.Corrections.sellsToAll[z] then o.sellsToAll = true end end
+        end
         if fix and fix.hidePrice and (not fix.offer or fix.offer == i) then
             o.cost = nil
             o.priceHidden = fix.reason
+        end
+        if o.kind == "vendor" and o.name then
+            local cost, seen = realPrice(self, recordID, o)
+            o.cost = cost
+            if seen then o.priceHidden = nil end
         end
         -- stored requirements the catalog text leaves out (checked by ID in game)
         if need and o.kind == "vendor" then
@@ -209,7 +258,10 @@ function Fixes:Apply(recordID, read, itemID, name)
             if ns.RankWord[id] then o.renownMajorID, o.renown = id, faction .. " Rank " .. rank
             else o.reputation = { name = faction, standing = "Renown " .. rank, majorID = id } end
         elseif limit and limit.rep and not o.reputation then
-            o.reputation = { name = limit.rep[3], standing = ns.StandingName(limit.rep[1], limit.rep[2]), level = limit.rep[2], factionID = limit.rep[1] }
+            local id, name = limit.rep[1], limit.rep[3]
+            local own = o.faction == "Alliance" and ns.Corrections.allianceRep[id]
+            if own then id, name = own[1], own[2] end
+            o.reputation = { name = name, standing = ns.StandingName(id, limit.rep[2]), level = limit.rep[2], factionID = id }
         end
         if o.kind == "vendor" then
             local C = ns.Corrections

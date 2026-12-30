@@ -263,6 +263,10 @@ function Directions.ForOffer(o)
     if o.kind == "quest" and o.name and ns.Corrections.startingZoneQuest[o.name] then return nil end
     local mine = myFaction()
     local faction = o.faction or mine
+    -- a neighborhood sells to both factions: your own way there
+    if o.kind == "vendor" and o.faction and o.faction ~= mine then
+        for _, z in ipairs(o.zones or {}) do if ns.Corrections.sellsToAll[z] then faction = mine end end
+    end
     local sides = ns.Corrections.zoneFaction
     local letter = faction == "Horde" and "H" or "A"
     local names = {}
@@ -280,7 +284,9 @@ function Directions.ForOffer(o)
         local side = (o.zoneFaction and o.zoneFaction[z]) or sides[z] or CITY[z]
         local wrong = (side and side ~= "Neutral" and side ~= faction) or (loc and loc.f and loc.f ~= "N" and loc.f ~= letter)
         if loc or map then
-            local rank = (wrong and 100 or 0) + ((loc and loc.x) and 0 or 10) + i / 100
+            -- an Endeavor vendor who's in your other neighborhood now: go there
+            local away = o.kind == "vendor" and ns.Endeavor.Away(o.name, z) and #ns.Endeavor.Running((ns.Endeavor.ForVendor(o.name, z))) > 0
+            local rank = (away and 60 or 0) + (wrong and (ns.Corrections.sellsToAll[z] and 50 or 100) or 0) + ((loc and loc.x) and 0 or 10) + i / 100
             if not bestRank or rank < bestRank then best, bestRank = { loc = loc, zone = z, map = map }, rank end
         end
     end

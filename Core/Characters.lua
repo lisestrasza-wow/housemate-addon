@@ -32,6 +32,22 @@ local Characters = {}
 Characters.__index = Characters
 ns.Characters = Characters
 
+-- Builds before 0.43 could save a character a second time, without its realm. Put both
+-- together under the full name: the newer values win, the older ones fill the gaps.
+local function join(db, blank, key)
+    local a, b = db[blank], db[key]
+    if (a.updated or 0) > (b.updated or 0) then a, b = b, a end -- b is the newer one
+    for k, v in pairs(a) do
+        if b[k] == nil then b[k] = v
+        elseif type(v) == "table" and type(b[k]) == "table" then
+            for id, x in pairs(v) do if b[k][id] == nil then b[k][id] = x end end
+        end
+    end
+    db[key], db[blank] = b, nil
+end
+local function noRealm(rec) return type(rec) == "table" and (rec.realm == nil or rec.realm == "") end
+local function sameOne(a, b) return a.name == b.name and a.class == b.class and a.race == b.race end
+
 -- db: the account-wide SavedVariables table for characters (kept by Live).
 -- interest: { currencies = {ids}, factions = {ids}, majors = {ids}, items = {ids}, quests = {ids} }
 function Characters.New(db, g, interest)
@@ -41,6 +57,16 @@ function Characters.New(db, g, interest)
         if type(rec) == "table" and not rec.ranks then
             for id in pairs(ns.Corrections and ns.Corrections.friendship or {}) do if rec.factions then rec.factions[id] = nil end end
             rec.ranks = true
+        end
+    end
+    local blanks = {}
+    for key, rec in pairs(self.db) do if noRealm(rec) then blanks[#blanks + 1] = key end end
+    for _, blank in ipairs(blanks) do
+        local twin, n = nil, 0
+        for key, rec in pairs(self.db) do if type(rec) == "table" and not noRealm(rec) and sameOne(rec, self.db[blank]) then twin, n = key, n + 1 end end
+        if n == 1 then
+            local realm = self.db[twin].realm
+            join(self.db, blank, twin); self.db[twin].realm = realm
         end
     end
     return self
@@ -60,6 +86,9 @@ function Characters:Record(create)
     local key, w = self:Key()
     if not key then return nil end
     local rec = self.db[key]
+    -- saved without its realm before, and this is that character
+    local blank = self.db[(w.name or "") .. "-"]
+    if not rec and noRealm(blank) and blank.class == w.class then rec, self.db[key], self.db[w.name .. "-"] = blank, blank, nil end
     if not rec and create then
         rec = { currencies = {}, factions = {}, renown = {}, items = {}, quests = {}, ranks = true }
         self.db[key] = rec
